@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Icon } from './Icon'
 import { TextEditor } from './TextEditor'
@@ -228,7 +228,7 @@ function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom,
   }, [active, scale, onZoomReadout])
   useEffect(() => { if (active) onReady(ready) }, [active, ready, onReady])
   useEffect(() => {
-    if (active && placing && ready) canvasHost.current?.focus()
+    if (active && placing && ready) canvasHost.current?.focus({ preventScroll: true })
   }, [active, placing, ready])
 
   const canRender = width > 0
@@ -359,9 +359,12 @@ function ContinuousPages({ view, bounds, pages, pageIndex, marked, layout, cellW
   if (typeof preview.zoom === 'number') estimate = 1056 * preview.zoom / 100
   const rowHeight = Math.max(grid ? cellHeight : 90, estimate + (grid ? 28 : 0))
 
-  const getItemKey = useCallback((index) => (
-    pages.slice(index * columns, (index + 1) * columns).map((page) => `${page.id}.${page.turns}`).join(',')
-  ), [pages, columns])
+  // Annotation edits replace page objects without changing the order or size of the rows.
+  const pageGeometry = useMemo(() => pages.map(({ id, turns }) => `${id}.${turns}`).join(','), [pages])
+  const getItemKey = useMemo(() => {
+    const pageKeys = pageGeometry.split(',')
+    return (index) => pageKeys.slice(index * columns, (index + 1) * columns).join(',')
+  }, [pageGeometry, columns])
 
   const virtualizer = useVirtualizer({
     count: Math.ceil(pages.length / columns),
@@ -382,7 +385,7 @@ function ContinuousPages({ view, bounds, pages, pageIndex, marked, layout, cellW
   }, [virtualizer, columns, rows, width, height, preview.zoom])
   useLayoutEffect(() => {
     if (bounds.width && bounds.height) scrollToCurrent()
-  }, [pages, columns, rows, navigation, bounds.width, bounds.height, preview.zoom])
+  }, [pageGeometry, columns, rows, navigation, bounds.width, bounds.height, preview.zoom])
 
   const reportVisiblePage = useEffectEvent(() => {
     const element = view.current
