@@ -1,0 +1,31 @@
+const paths = {
+  left: 'm14 6-6 6 6 6',
+  right: 'm10 6 6 6-6 6',
+  down: 'm6 9 6 6 6-6',
+  plus: 'M12 5v14M5 12h14',
+  minus: 'M5 12h14',
+  close: 'm6 6 12 12M18 6 6 18',
+  download: 'M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4',
+  upload: 'M12 16V4m-4 4 4-4 4 4M5 16v4h14v-4',
+  folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1M3 7v12h15l3-8H6l-3 8',
+  help: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18ZM9.5 9a2.5 2.5 0 1 1 4 2c-1 .7-1.5 1-1.5 2m0 3h.01',
+  lock: 'M7 10h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2Zm1 0V7a4 4 0 1 1 8 0v3m-4 4v2',
+  panel: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm3 0v16',
+  rotate: 'M20 4v6h-6m5.5 0a8 8 0 1 0 .5 5',
+  text: 'M5 7V5h14v2m-7-2v14m-3 0h6',
+  trash: 'M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7',
+  fitPage: 'M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5M9 7h6v10H9z',
+  fitWidth: 'M4 5v14M20 5v14M7 12h10m-7-3-3 3 3 3m4-6 3 3-3 3',
+  page: 'M7 3h7l5 5v13H5V3Zm7 0v5h5M8 12h7m-7 4h7',
+  layers: 'M8 3h7l4 4v11H8zM15 3v5h4M5 7H3v14h13v-2',
+  cursor: 'm5 3 13 9-6 1-2 6Z',
+}
+
+export function Icon({ name, size = 18 }) {
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+      <path d={paths[name]} />
+    </svg>
+  )
+}

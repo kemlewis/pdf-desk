@@ -1,6 +1,14 @@
 # PDF Desk
 
-PDF Desk is a free, open-source PDF editor that runs in your browser. Open or drop one or more PDFs, preview the pages, and download an edited copy. You can merge files, reorder and rotate pages, delete pages, and place text on a page.
+PDF Desk is a free, open-source PDF editor that runs in your browser. Merge PDFs by appending files, or insert a PDF after the current page. Reorder pages with drag and drop or the move buttons. The React workspace includes a collapsible thumbnail pane, page navigation, and fit or percentage zoom.
+
+### Work with page groups
+
+Check pages in the thumbnail pane, or click a page and Shift-click another to select a range. Choose **Group** to combine the selected pages at the first selected position. Collapse the group and drag its header or use the move buttons to move it as one block. Choose **Ungroup** to return the active group to individual pages. The downloaded PDF follows the workspace order.
+
+### Bookmarks
+
+Export preserves bookmark trees from the original PDFs, including nested entries and destinations. Bookmarks that point to pages go to those same pages after merging, inserting, or reordering. If you delete a bookmark's destination page, its entry stays in the tree without the page link.
 
 [Open PDF Desk](https://kemlewis.github.io/pdf-desk/)
 
@@ -31,8 +39,8 @@ See [GitHub's custom Pages workflow guide](https://docs.github.com/en/pages/gett
 
 - This editor works with unencrypted PDFs.
 - Added text uses the built-in Helvetica font and its supported character set.
-- Page reordering, merging, and deletion copy the remaining pages into a new PDF. Document-level features such as bookmarks and interactive forms may be lost. Edits can invalidate signatures.
+- Page reordering, merging, and deletion copy the remaining pages into a new PDF. Interactive forms may be affected. Edits can invalidate signatures.
 
 ## License
 
-The project code is [MIT licensed](LICENSE). It uses [PDF.js](https://github.com/mozilla/pdf.js) (Apache-2.0) for rendering and [pdf-lib](https://github.com/Hopding/pdf-lib) (MIT) for editing. The production build includes their license notices.
+The project code is [MIT licensed](LICENSE). It uses [React](https://github.com/facebook/react) (MIT) for the interface, [PDF.js](https://github.com/mozilla/pdf.js) (Apache-2.0) for rendering, and [pdf-lib](https://github.com/Hopding/pdf-lib) (MIT) for editing. The production build includes their license notices.

@@ -1,0 +1,421 @@
+import { useRef, useState } from 'react'
+import { Icon } from './Icon'
+import { Inspector, MAX_ZOOM, MIN_ZOOM, Viewer } from './Workspace'
+import { exportPdf, normalizeRotation, openPdf, supportsText } from './pdf'
+
+const tools = ['Organize', 'View', 'Annotate']
+const zoomSteps = [25, 50, 75, 100, 125, 150, 200, 300, 400]
+const single = (page) => ({ id: page.id, pages: [page] })
+
+function Command({ icon, children, onClick, disabled, pressed }) {
+  return <button className="command" type="button" onClick={onClick} disabled={disabled} aria-pressed={pressed}><Icon name={icon} />{children}</button>
+}
+
+export function App() {
+  const [blocks, setBlocks] = useState([])
+  const [activeId, setActiveId] = useState(null)
+  const [marked, setMarked] = useState(new Set())
+  const [paneVisible, setPaneVisible] = useState(true)
+  const [tool, setTool] = useState('Organize')
+  const [zoom, setZoom] = useState('page')
+  const [zoomReadout, setZoomReadout] = useState(100)
+  const [previewReady, setPreviewReady] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState(null)
+  const [fileOver, setFileOver] = useState(false)
+  const [placing, setPlacing] = useState(false)
+  const [point, setPoint] = useState(null)
+  const [textError, setTextError] = useState('')
+  const [placingBusy, setPlacingBusy] = useState(false)
+  const input = useRef(null)
+  const helpDialog = useRef(null)
+  const textDialog = useRef(null)
+  const draft = useRef(null)
+  const importMode = useRef('open')
+  const sources = useRef([])
+  const nextId = useRef(1)
+  const groupNumber = useRef(1)
+  const rangeAnchor = useRef(null)
+  const operation = useRef(false)
+  const pages = blocks.flatMap((block) => block.pages)
+  const pageIndex = pages.findIndex((page) => page.id === activeId)
+  const activeBlockIndex = blocks.findIndex((block) => block.pages.some((page) => page.id === activeId))
+  const activeBlock = blocks[activeBlockIndex]
+  const page = pages[pageIndex]
+  const disabled = busy || !page
+  const fixedZooms = zoomSteps.includes(zoom) || typeof zoom !== 'number' ? zoomSteps : [...zoomSteps, zoom].sort((a, b) => a - b)
+
+  function announce(message, error = false) {
+    setStatus({ message, error })
+  }
+
+  function choosePage(id) {
+    if (busy) return
+    setActiveId(id)
+    setPlacing(false)
+    rangeAnchor.current = blocks.find((block) => block.pages.some((item) => item.id === id))?.id ?? null
+  }
+
+  function chooser(mode) {
+    if (operation.current) return
+    importMode.current = mode
+    input.current.click()
+  }
+
+  function beginOperation() {
+    operation.current = true
+    setBusy(true)
+    setPlacing(false)
+  }
+
+  function endOperation() {
+    operation.current = false
+    setBusy(false)
+  }
+
+  function clearMarks() {
+    setMarked(new Set())
+    rangeAnchor.current = null
+  }
+
+  async function importFiles(files, mode) {
+    if (!files.length || operation.current) return
+    beginOperation()
+    announce('Opening PDFs…')
+    const imports = []
+    const importedPages = []
+    const failures = []
+    try {
+      for (const file of files) {
+        try {
+          const source = await openPdf(file)
+          if (!source.document.numPages) {
+            await source.task.destroy()
+            throw new Error('Empty PDF')
+          }
+          imports.push(source)
+          for (let number = 1; number <= source.document.numPages; number++) {
+            importedPages.push({ id: nextId.current++, source, number, turns: 0, text: [] })
+          }
+        } catch (error) {
+          failures.push(error.name === 'PasswordException' ? `${file.name} is password-protected.` : `${file.name} could not be opened as a PDF.`)
+        }
+      }
+      if (importedPages.length) {
+        if (mode === 'open') {
+          for (const source of sources.current) source.task.destroy().catch(console.error)
+          sources.current = imports
+          setBlocks(importedPages.map(single))
+          clearMarks()
+          setZoom('page')
+        } else {
+          sources.current.push(...imports)
+          if (mode === 'insert' && activeBlock) {
+            const index = activeBlock.pages.findIndex((item) => item.id === activeId) + 1
+            const next = [...blocks]
+            if (activeBlock.label) {
+              const groupPages = [...activeBlock.pages]
+              groupPages.splice(index, 0, ...importedPages)
+              next[activeBlockIndex] = { ...activeBlock, pages: groupPages }
+            } else {
+              next.splice(activeBlockIndex + 1, 0, ...importedPages.map(single))
+            }
+            setBlocks(next)
+          } else {
+            setBlocks([...blocks, ...importedPages.map(single)])
+          }
+        }
+        setActiveId(importedPages[0].id)
+      }
+      const verbs = { open: 'opened', merge: 'appended', insert: 'inserted' }
+      const count = importedPages.length
+      const success = count ? `${count} ${count === 1 ? 'page' : 'pages'} ${verbs[mode]}.` : ''
+      announce([success, ...failures].filter(Boolean).join(' '), Boolean(failures.length))
+    } finally {
+      endOperation()
+    }
+  }
+
+  function markBlock(id, range) {
+    if (busy) return
+    const index = blocks.findIndex((block) => block.id === id)
+    const anchor = blocks.findIndex((block) => block.id === rangeAnchor.current)
+    if (range && anchor >= 0) {
+      const ids = blocks.slice(Math.min(anchor, index), Math.max(anchor, index) + 1).map((block) => block.id)
+      setMarked((current) => new Set([...current, ...ids]))
+      return
+    }
+    rangeAnchor.current = id
+    setMarked((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  function groupPages() {
+    const first = blocks.findIndex((block) => marked.has(block.id))
+    const included = blocks.filter((block) => marked.has(block.id)).flatMap((block) => block.pages)
+    const group = { id: `group-${nextId.current++}`, label: `Group ${groupNumber.current++}`, pages: included }
+    const next = blocks.filter((block) => !marked.has(block.id))
+    next.splice(first, 0, group)
+    setBlocks(next)
+    setMarked(new Set([group.id]))
+    if (!included.some((item) => item.id === activeId)) choosePage(included[0].id)
+    rangeAnchor.current = group.id
+    announce(`${included.length} pages grouped.`)
+  }
+
+  function ungroup() {
+    const next = [...blocks]
+    next.splice(activeBlockIndex, 1, ...activeBlock.pages.map(single))
+    setBlocks(next)
+    clearMarks()
+    announce(`${activeBlock.label} ungrouped.`)
+  }
+
+  function moveBlock(id, targetId, position) {
+    if (busy || id === targetId) return
+    const moved = blocks.find((block) => block.id === id)
+    const next = blocks.filter((block) => block.id !== id)
+    const target = next.findIndex((block) => block.id === targetId)
+    if (!moved || target < 0) return
+    const index = target + (position === 'after' ? 1 : 0)
+    next.splice(index, 0, moved)
+    setBlocks(next)
+    const pagePosition = next.slice(0, index).reduce((total, block) => total + block.pages.length, 0) + 1
+    announce(`${moved.label || 'Page'} moved to position ${pagePosition}.`)
+  }
+
+  function editPage(id, update) {
+    setBlocks((current) => current.map((block) => block.pages.some((item) => item.id === id)
+      ? { ...block, pages: block.pages.map((item) => item.id === id ? update(item) : item) }
+      : block))
+  }
+
+  function rotatePage() {
+    editPage(activeId, (item) => ({ ...item, turns: normalizeRotation(item.turns + 90) }))
+    announce('Page rotated clockwise.')
+  }
+
+  function deletePage() {
+    const remaining = activeBlock.pages.filter((item) => item.id !== activeId)
+    const next = [...blocks]
+    if (remaining.length) next[activeBlockIndex] = { ...activeBlock, pages: remaining }
+    else next.splice(activeBlockIndex, 1)
+    setBlocks(next)
+    choosePage((pages[pageIndex + 1] ?? pages[pageIndex - 1])?.id ?? null)
+    if (!remaining.length && marked.has(activeBlock.id)) {
+      setMarked((current) => new Set([...current].filter((id) => id !== activeBlock.id)))
+    }
+    if (!next.length) {
+      for (const source of sources.current) source.task.destroy().catch(console.error)
+      sources.current = []
+      clearMarks()
+    }
+    announce(`Page ${pageIndex + 1} deleted.`)
+  }
+
+  async function download() {
+    if (operation.current || !pages.length) return
+    beginOperation()
+    announce('Preparing your PDF…')
+    try {
+      const bytes = await exportPdf(pages, sources.current)
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = pages[0].source.file.name.replace(/\.pdf$/i, '') + '-edited.pdf'
+      document.body.append(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 30_000)
+      announce('PDF download started.')
+    } catch (error) {
+      console.error(error)
+      announce('The PDF could not be saved.', true)
+    } finally {
+      endOperation()
+    }
+  }
+
+  function startText() {
+    setPlacing(!placing)
+    if (!placing) announce('Click the page to place text, or press Enter to use the upper left.')
+  }
+
+  function openText(position) {
+    setPoint(position)
+    setTextError('')
+    draft.current.value = ''
+    textDialog.current.showModal()
+    draft.current.focus()
+  }
+
+  async function saveText(event) {
+    event.preventDefault()
+    if (placingBusy) return
+    const value = draft.current.value.trim()
+    const size = Number(new FormData(event.currentTarget).get('size'))
+    setPlacingBusy(true)
+    try {
+      if (!value || !await supportsText(value)) {
+        setTextError(value ? 'Use characters supported by the built-in Helvetica font.' : 'Enter some text.')
+        return
+      }
+      if (!textDialog.current.open || !point) return
+      const { id, ...coordinates } = point
+      editPage(id, (item) => ({ ...item, text: [...item.text, { ...coordinates, size, value }] }))
+      textDialog.current.close()
+      announce('Text added.')
+    } finally {
+      setPlacingBusy(false)
+    }
+  }
+
+  function stepZoom(direction) {
+    const current = typeof zoom === 'number' ? zoom : zoomReadout
+    const presets = direction > 0 ? zoomSteps : [...zoomSteps].reverse()
+    setZoom(presets.find((level) => direction * (level - current) > 0) ?? (direction > 0 ? MAX_ZOOM : MIN_ZOOM))
+  }
+
+  return (
+    <main className="app"
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = busy ? 'none' : 'copy'
+        setFileOver(!busy)
+      }}
+      onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFileOver(false) }}
+      onDrop={(event) => {
+        if (!event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        setFileOver(false)
+        importFiles([...event.dataTransfer.files], page ? 'merge' : 'open')
+      }}>
+      <input ref={input} type="file" accept=".pdf,application/pdf" aria-label="PDF files" multiple hidden onChange={(event) => {
+        const files = [...event.currentTarget.files]
+        event.currentTarget.value = ''
+        importFiles(files, importMode.current)
+      }} />
+
+      <header className="titlebar">
+        <a className="brand" href="./"><img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="31" height="31" />PDF Desk</a>
+        <div className="file-title">{page ? page.source.file.name : 'Untitled document'}</div>
+        <div className="title-actions">
+          <span className="privacy"><Icon name="lock" size={14} /> <span>Local only</span></span>
+          <button className="title-help" type="button" aria-label="Help" title="Help" onClick={() => helpDialog.current.showModal()}><Icon name="help" /></button>
+          <button className="button download" type="button" disabled={disabled} onClick={download}><Icon name="download" /> <span>Download PDF</span></button>
+        </div>
+      </header>
+
+      <div className="ribbon">
+        <nav aria-label="Tool groups" className="tool-tabs">
+          {tools.map((item) => (
+            <button key={item} type="button" aria-pressed={item === tool} onClick={() => { setTool(item); setPlacing(false) }}>{item}</button>
+          ))}
+        </nav>
+        <div className="commands" aria-label={`${tool} tools`}>
+          <Command icon="folder" onClick={() => chooser('open')} disabled={busy}>Open PDF</Command>
+          <span className="separator" aria-hidden="true" />
+          {tool === 'Organize' && (
+            <>
+              <Command icon="layers" disabled={busy} onClick={() => chooser(page ? 'merge' : 'open')}>Merge PDFs</Command>
+              <Command icon="plus" disabled={disabled} onClick={() => chooser('insert')}>Insert PDF</Command>
+              <span className="separator" aria-hidden="true" />
+              <Command icon="left" disabled={disabled || activeBlockIndex < 1}
+                onClick={() => moveBlock(activeBlock.id, blocks[activeBlockIndex - 1].id, 'before')}>Move earlier</Command>
+              <Command icon="right" disabled={disabled || activeBlockIndex === blocks.length - 1}
+                onClick={() => moveBlock(activeBlock.id, blocks[activeBlockIndex + 1].id, 'after')}>Move later</Command>
+              <Command icon="rotate" disabled={disabled} onClick={rotatePage}>Rotate right</Command>
+              <Command icon="trash" disabled={disabled} onClick={deletePage}>Delete page</Command>
+              <span className="separator" aria-hidden="true" />
+              <Command icon="layers" disabled={busy || marked.size < 2} onClick={groupPages}>Group</Command>
+              <Command icon="layers" disabled={busy || !activeBlock?.label} onClick={ungroup}>Ungroup</Command>
+              {marked.size > 0 && <Command icon="close" disabled={busy} onClick={clearMarks}>Clear selection</Command>}
+            </>
+          )}
+          {tool === 'View' && (
+            <>
+              <Command icon="panel" pressed={paneVisible} onClick={() => setPaneVisible(!paneVisible)}>Thumbnails</Command>
+              <Command icon="fitPage" pressed={zoom === 'page'} disabled={disabled} onClick={() => setZoom('page')}>Fit page</Command>
+              <Command icon="fitWidth" pressed={zoom === 'width'} disabled={disabled} onClick={() => setZoom('width')}>Fit width</Command>
+              <Command icon="page" pressed={zoom === 100} disabled={disabled} onClick={() => setZoom(100)}>Actual size</Command>
+            </>
+          )}
+          {tool === 'Annotate' && <Command icon="text" disabled={disabled || !previewReady} pressed={placing} onClick={startText}>Add text</Command>}
+        </div>
+      </div>
+
+      <div className={`workspace${paneVisible ? '' : ' pane-hidden'}${fileOver ? ' file-over' : ''}`}>
+        <Inspector blocks={blocks} activeId={activeId} marked={marked} visible={paneVisible} busy={busy}
+          onChoose={choosePage} onMark={markBlock} onMove={moveBlock} onToggle={() => setPaneVisible(false)} />
+        <Viewer page={page} pageNumber={pageIndex + 1} zoom={zoom} placing={placing} busy={busy}
+          onChoose={() => chooser('open')} onPlace={openText} onCancel={() => setPlacing(false)}
+          onZoomReadout={setZoomReadout} onReady={setPreviewReady} />
+        {fileOver && <div className="drop-overlay"><Icon name="upload" size={28} /> Drop PDFs here</div>}
+      </div>
+
+      <footer className="viewbar">
+        <div className="viewbar-left">
+          <button className="small-icon" type="button" aria-label={paneVisible ? 'Collapse thumbnails' : 'Show thumbnails'}
+            title={paneVisible ? 'Collapse thumbnails' : 'Show thumbnails'} aria-controls="page-pane" aria-expanded={paneVisible}
+            onClick={() => setPaneVisible(!paneVisible)}><Icon name="panel" /></button>
+          <span className={`status${status?.error ? ' error' : ''}${status ? '' : ' idle'}`} role="status">{status?.message ?? 'Files stay on this device'}</span>
+        </div>
+        <div className="viewbar-group" aria-label="Page navigation">
+          <button className="small-icon" type="button" aria-label="Previous page" disabled={disabled || pageIndex === 0}
+            onClick={() => choosePage(pages[pageIndex - 1].id)}><Icon name="left" /></button>
+          <span className="page-number" aria-live="polite">{page ? `${pageIndex + 1} / ${pages.length}` : '0 / 0'}</span>
+          <button className="small-icon" type="button" aria-label="Next page" disabled={disabled || pageIndex === pages.length - 1}
+            onClick={() => choosePage(pages[pageIndex + 1].id)}><Icon name="right" /></button>
+        </div>
+        <div className="viewbar-group zoom" aria-label="Zoom">
+          <button className="small-icon" type="button" aria-label="Zoom out" title="Zoom out" disabled={disabled || zoom === MIN_ZOOM}
+            onClick={() => stepZoom(-1)}><Icon name="minus" /></button>
+          <select aria-label="Zoom level" disabled={disabled} value={zoom} onChange={(event) => {
+            const value = event.target.value
+            setZoom(value === 'page' || value === 'width' ? value : Number(value))
+          }}>
+            <option value="page">{zoom === 'page' && page ? `Fit page · ${zoomReadout}%` : 'Fit page'}</option>
+            <option value="width">{zoom === 'width' && page ? `Fit width · ${zoomReadout}%` : 'Fit width'}</option>
+            {fixedZooms.map((level) => <option value={level} key={level}>{level}%</option>)}
+          </select>
+          <button className="small-icon" type="button" aria-label="Zoom in" title="Zoom in" disabled={disabled || zoom === MAX_ZOOM}
+            onClick={() => stepZoom(1)}><Icon name="plus" /></button>
+          <button className="small-icon fit-shortcut" type="button" aria-label="Fit entire page" title="Fit entire page"
+            aria-pressed={zoom === 'page'} disabled={disabled} onClick={() => setZoom('page')}><Icon name="fitPage" /></button>
+        </div>
+      </footer>
+
+      <dialog ref={helpDialog}>
+        <div className="dialog-heading"><h2>Using PDF Desk</h2><button className="small-icon" type="button" aria-label="Close help"
+          onClick={() => helpDialog.current.close()}><Icon name="close" /></button></div>
+        <ul>
+          <li><strong>Merge PDFs</strong> appends files. <strong>Insert PDF</strong> places all its pages after the current page.</li>
+          <li>Check pages in the thumbnail pane, or Shift-click two thumbnails to select a range. Choose <strong>Group</strong>, then drag its header or use the move buttons.</li>
+          <li>Use the zoom menu for Fit page, Fit width, or a fixed percentage.</li>
+          <li>Choose <strong>Download PDF</strong> to save the new order with its bookmarks. If you delete a bookmarked page, its bookmark title is kept without the page link.</li>
+        </ul>
+        <p>Use unencrypted PDFs. Combining pages can affect interactive forms, and editing can invalidate signatures.</p>
+        <p className="help-links"><a href="https://github.com/kemlewis/pdf-desk">Source on GitHub</a><a href="./LICENSE.txt">MIT License</a></p>
+      </dialog>
+      <dialog ref={textDialog} onClose={() => { setPoint(null); setPlacing(false) }}>
+        <form onSubmit={saveText}>
+          <div className="dialog-heading"><h2>Add text</h2><button className="small-icon" type="button"
+            aria-label="Cancel adding text" onClick={() => textDialog.current.close()}><Icon name="close" /></button></div>
+          <label htmlFor="annotation-text">Text</label><input ref={draft} id="annotation-text" maxLength={160} required autoComplete="off" />
+          <label htmlFor="annotation-size">Size (pt)</label>
+          <input id="annotation-size" name="size" type="number" min={6} max={96} defaultValue={18} required />
+          {textError && <p className="error" role="alert">{textError}</p>}
+          <div className="dialog-actions">
+            <button className="button neutral" type="button" onClick={() => textDialog.current.close()}>Cancel</button>
+            <button className="button primary" type="submit" disabled={placingBusy}>Place text</button>
+          </div>
+        </form>
+      </dialog>
+    </main>
+  )
+}

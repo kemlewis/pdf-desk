@@ -31,16 +31,14 @@ export function normalizeRotation(angle) {
   return ((angle % 360) + 360) % 360
 }
 
-export async function exportPdf(pages) {
+export async function exportPdf(pages, importedSources) {
   const { degrees, PDFDocument, StandardFonts } = await import('pdf-lib')
   const firstSource = pages[0].source
-  const originalOrder = pages.length === firstSource.document.numPages &&
+  const originalOrder = importedSources.length === 1 && pages.length === firstSource.document.numPages &&
     pages.every((page, index) => page.source === firstSource && page.number === index + 1)
   const sources = new Map()
-  for (const { source } of pages) {
-    if (!sources.has(source)) {
-      sources.set(source, await PDFDocument.load(await source.file.arrayBuffer(), { updateMetadata: false }))
-    }
+  for (const source of importedSources) {
+    sources.set(source, await PDFDocument.load(await source.file.arrayBuffer(), { updateMetadata: false }))
   }
 
   const output = originalOrder ? sources.get(firstSource) : await PDFDocument.create()
@@ -48,10 +46,14 @@ export async function exportPdf(pages) {
     const copies = new Map()
     for (const [source, document] of sources) {
       const numbers = pages.filter((page) => page.source === source).map((page) => page.number)
-      const copiedPages = await output.copyPages(document, numbers.map((number) => number - 1))
-      copies.set(source, new Map(numbers.map((number, index) => [number, copiedPages[index]])))
+      if (numbers.length) {
+        const copiedPages = await output.copyPages(document, numbers.map((number) => number - 1))
+        copies.set(source, new Map(numbers.map((number, index) => [number, copiedPages[index]])))
+      }
     }
     for (const page of pages) output.addPage(copies.get(page.source).get(page.number))
+    const { copyBookmarks } = await import('./bookmarks.js')
+    await copyBookmarks(output, sources, copies)
   }
 
   const font = pages.some((page) => page.text.length) ? await output.embedFont(StandardFonts.Helvetica) : null

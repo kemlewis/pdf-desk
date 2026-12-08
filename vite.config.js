@@ -4,6 +4,7 @@ import { defineConfig } from 'vite'
 
 export default defineConfig({
   base: './',
+  esbuild: { jsx: 'automatic' },
   plugins: [{
     name: 'pdfjs-support-files',
     configureServer(server) {
@@ -20,6 +21,7 @@ export default defineConfig({
       await cp('LICENSE', `${dir}/LICENSE.txt`)
       await cp('node_modules/pdfjs-dist/LICENSE', `${dir}/PDFJS-LICENSE.txt`)
       await cp('node_modules/pdf-lib/LICENSE.md', `${dir}/PDF-LIB-LICENSE.txt`)
+      await cp('node_modules/react/LICENSE', `${dir}/REACT-LICENSE.txt`)
     },
   }],
 })

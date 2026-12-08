@@ -4,15 +4,20 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "engines": { "node": "^22.14.0 || >=24.0.0" },
+  "engines": {
+    "node": "^22.14.0 || >=24.0.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test"
   },
   "dependencies": {
     "pdf-lib": "1.17.1",
-    "pdfjs-dist": "6.5.438"
+    "pdfjs-dist": "6.5.438",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "vite": "7.3.8"
