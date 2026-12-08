@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
-import { textFonts } from './text-layout'
+import { textBoxInset, textFonts } from './text-layout'
 
 export function TextEditor({ annotation, viewport, points, onChange, onSave, onClose }) {
   const field = useRef(null)
@@ -25,6 +25,7 @@ export function TextEditor({ annotation, viewport, points, onChange, onSave, onC
       }}>
       <div className="text-box-content"
         style={{ justifyContent: { top: 'start', middle: 'safe center', bottom: 'safe end' }[style.vertical],
+          padding: textBoxInset(style) * points,
           backgroundColor: style.fill ?? undefined,
           boxShadow: style.border ? `inset 0 0 0 ${(Number(style.borderWidth) || 1) * points}px ${style.border}` : undefined }}>
         <div ref={field} role="textbox" aria-label="Page text" aria-multiline="true" data-placeholder="Type here"

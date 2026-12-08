@@ -65,6 +65,10 @@ export function inkColor(hex) {
   return [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16) / 255)
 }
 
+export function textBoxInset(annotation) {
+  return annotation.border ? 3 + (Number(annotation.borderWidth) || 1) / 2 : annotation.fill ? 3 : 0
+}
+
 export function setTextFont(context, annotation, scale = 1) {
   const family = textFonts[annotation.family] ?? textFonts.Helvetica
   context.font = `${annotation.italic ? 'italic ' : ''}${annotation.bold ? 'bold ' : ''}${annotation.size * scale}px ${family.css}`
