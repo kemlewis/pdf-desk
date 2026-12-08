@@ -182,45 +182,34 @@ export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, o
   )
 }
 
-export function Viewer({ page, pageNumber, zoom, placing, busy, onChoose, onPlace, onCancel, onZoomReadout, onReady }) {
-  const view = useRef(null)
+function PreviewPage({ page, pageNumber, width, height, zoom, active, grid, placing, busy, onSelect, onPlace, onCancel, onZoomReadout, onReady }) {
   const canvasHost = useRef(null)
-  const [bounds, setBounds] = useState({ width: 0, height: 0 })
   const [complete, setComplete] = useState(null)
   const loaded = usePage(page)
   const pdfPage = loaded?.pdfPage
   const base = pdfPage ? pageViewport(pdfPage, page.turns, ACTUAL_SIZE) : null
   let scale = ACTUAL_SIZE
   if (base && typeof zoom === 'number') scale = ACTUAL_SIZE * zoom / 100
-  if (base && zoom === 'width') scale = ACTUAL_SIZE * Math.max(0.05, (bounds.width - 40) / base.width)
+  if (base && zoom === 'width') scale = ACTUAL_SIZE * Math.max(0.05, width / base.width)
   if (base && zoom === 'page') {
-    scale = ACTUAL_SIZE * Math.max(0.05, Math.min((bounds.width - 40) / base.width, (bounds.height - 36) / base.height))
+    scale = ACTUAL_SIZE * Math.max(0.05, Math.min(width / base.width, height / base.height))
   }
-  const ready = complete?.page === page && complete?.pdfPage === pdfPage && complete?.scale === scale && !complete?.error
+  const ready = Boolean(complete?.page === page && complete?.pdfPage === pdfPage && complete?.scale === scale && !complete?.error)
   const error = loaded?.error || (complete?.page === page && complete?.scale === scale && complete?.error)
+  useEffect(() => {
+    if (active) onZoomReadout(Math.round(100 * scale / ACTUAL_SIZE))
+  }, [active, scale, onZoomReadout])
+  useEffect(() => { if (active) onReady(ready) }, [active, ready, onReady])
+  useEffect(() => {
+    if (active && placing && ready) canvasHost.current?.focus()
+  }, [active, placing, ready])
 
+  const canRender = width > 0
   useEffect(() => {
-    const observer = new ResizeObserver(([entry]) => {
-      setBounds({ width: entry.contentRect.width, height: entry.contentRect.height })
-    })
-    observer.observe(view.current)
-    return () => observer.disconnect()
-  }, [])
-
-  useEffect(() => { onZoomReadout(Math.round(100 * scale / ACTUAL_SIZE)) }, [scale, onZoomReadout])
-  useEffect(() => { onReady(Boolean(ready)) }, [ready, onReady])
-  useEffect(() => {
-    view.current.scrollTo(0, 0)
-  }, [page?.id])
-  useEffect(() => {
-    if (placing && ready) canvasHost.current?.focus()
-  }, [placing, ready])
-
-  useEffect(() => {
-    if (!pdfPage || !bounds.width) return
+    if (!pdfPage || !canRender) return
     const target = canvasHost.current
     const viewport = pageViewport(pdfPage, page.turns, scale)
-    const draw = renderPage(pdfPage, page, viewport)
+    const draw = renderPage(pdfPage, page, viewport, grid ? 1_500_000 : undefined)
     let current = true
     draw.ready.then(
       (canvas) => {
@@ -234,13 +223,66 @@ export function Viewer({ page, pageNumber, zoom, placing, busy, onChoose, onPlac
       current = false
       draw.cancel()
     }
-  }, [page, pdfPage, scale, Boolean(bounds.width)])
+  }, [page, pdfPage, scale, canRender, grid])
 
   function pick(horizontal, vertical) {
     const { viewport } = complete
     const [x, y] = viewport.convertToPdfPoint(horizontal * viewport.width, vertical * viewport.height)
     onPlace({ id: page.id, x, y, angle: viewport.rotation })
   }
+
+  const placingHere = placing && active && ready
+  const interactive = ready && (grid || placingHere)
+  return (
+    <div className={grid ? `grid-page${active ? ' active' : ''}` : 'single-preview'} aria-busy={!ready && !error}>
+      <div ref={canvasHost} className={`page-canvas${placingHere ? ' placing' : ''}${ready ? '' : ' pending'}`}
+        role={interactive ? 'button' : 'img'}
+        aria-label={placingHere ? 'Place text on this page' : grid ? `View page ${pageNumber}` : `Preview of page ${pageNumber}`}
+        aria-current={grid && active ? 'page' : undefined}
+        aria-hidden={!ready}
+        tabIndex={interactive && !busy ? 0 : undefined}
+        onClick={(event) => {
+          if (!interactive || busy) return
+          if (placingHere) {
+            const rect = event.currentTarget.getBoundingClientRect()
+            pick((event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height)
+          } else onSelect(page.id)
+        }}
+        onKeyDown={(event) => {
+          if (!interactive || busy) return
+          if (placingHere && event.key === 'Escape') onCancel()
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            if (placingHere) pick(0.08, 0.12)
+            else onSelect(page.id)
+          }
+        }} />
+      {grid && <span aria-hidden="true" className="grid-page-number">{pageNumber}</span>}
+      {!ready && <p className="render-status" role="status">{error ? 'This page could not be previewed.' : 'Rendering page…'}</p>}
+    </div>
+  )
+}
+
+export function Viewer({ pages, pageIndex, layout, onChoose, ...preview }) {
+  const view = useRef(null)
+  const [bounds, setBounds] = useState({ width: 0, height: 0 })
+  const { columns, rows } = layout
+  const page = pages[pageIndex]
+  const capacity = columns * rows
+  const grid = capacity > 1
+  const start = Math.floor(Math.max(0, pageIndex) / capacity) * capacity
+
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      setBounds({ width: entry.contentRect.width, height: entry.contentRect.height })
+    })
+    observer.observe(view.current)
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => { view.current.scrollTo(0, 0) }, [start, columns, rows])
+
+  const cellWidth = Math.max(75, (bounds.width - 28 - (columns - 1) * 12) / columns)
+  const cellHeight = Math.max(90, (bounds.height - 28 - (rows - 1) * 12) / rows)
 
   return (
     <section ref={view} className={`viewer${page ? '' : ' empty-viewer'}`} aria-label="Document view">
@@ -249,29 +291,18 @@ export function Viewer({ page, pageNumber, zoom, placing, busy, onChoose, onPlac
           <div className="empty-art" aria-hidden="true"><Icon name="page" size={35} /></div>
           <h1>Open a PDF to start</h1>
           <p>Drop PDF files here to merge or organize their pages.</p>
-          <button type="button" className="button primary" disabled={busy} onClick={onChoose}><Icon name="folder" /> Choose PDF files</button>
+          <button type="button" className="button primary" disabled={preview.busy} onClick={onChoose}><Icon name="folder" /> Choose PDF files</button>
+        </div>
+      ) : grid ? (
+        <div className="grid-stage" style={{ '--columns': columns, '--cell-width': `${cellWidth}px`, '--cell-height': `${cellHeight}px` }}>
+          {pages.slice(start, start + capacity).map((item, index) => (
+            <PreviewPage key={item.id} {...preview} page={item} pageNumber={start + index + 1} active={item.id === page.id}
+              grid width={cellWidth - 12} height={cellHeight - 28} />
+          ))}
         </div>
       ) : (
-        <div className="document-stage" aria-busy={!ready && !error}>
-          <div ref={canvasHost} className={`page-canvas${placing && ready ? ' placing' : ''}${ready ? '' : ' pending'}`}
-            role={placing && ready ? 'button' : 'img'}
-            aria-label={placing && ready ? 'Place text on this page' : `Preview of page ${pageNumber}`}
-            aria-hidden={!ready}
-            tabIndex={placing && ready ? 0 : undefined}
-            onClick={(event) => {
-              if (!placing || !ready || busy) return
-              const rect = event.currentTarget.getBoundingClientRect()
-              pick((event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height)
-            }}
-            onKeyDown={(event) => {
-              if (!placing || !ready || busy) return
-              if (event.key === 'Escape') onCancel()
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault()
-                pick(0.08, 0.12)
-              }
-            }} />
-          {!ready && <p className="render-status" role="status">{error ? 'This page could not be previewed.' : 'Rendering page…'}</p>}
+        <div className="document-stage">
+          <PreviewPage {...preview} page={page} pageNumber={pageIndex + 1} active width={bounds.width - 40} height={bounds.height - 36} />
         </div>
       )}
     </section>

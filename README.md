@@ -1,6 +1,6 @@
 # PDF Desk
 
-PDF Desk is a free, open-source PDF editor that runs in your browser. Merge PDFs by appending files, or insert a PDF after the current page. Reorder pages with drag and drop or the move buttons. The React workspace includes a collapsible thumbnail pane, page navigation, and fit or percentage zoom.
+PDF Desk is a free, open-source PDF editor that runs in your browser. Merge PDFs by appending files, or insert a PDF after the current page. Reorder pages with drag and drop or the move buttons. The React workspace includes a collapsible thumbnail pane, page navigation, grid views from 1 × 1 to 4 × 4, and fit or percentage zoom. The title bar can undo and redo up to 100 edits per document session.
 
 ### Work with page groups
 

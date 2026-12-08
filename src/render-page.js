@@ -4,12 +4,12 @@ export function pageViewport(pdfPage, turns, scale) {
   return pdfPage.getViewport({ scale, rotation: normalizeRotation(pdfPage.rotate + turns) })
 }
 
-export function renderPage(pdfPage, page, viewport) {
+export function renderPage(pdfPage, page, viewport, maxPixels = 8_000_000) {
   const density = Math.min(
     window.devicePixelRatio || 1,
     2,
     4096 / Math.max(viewport.width, viewport.height),
-    Math.sqrt(8_000_000 / (viewport.width * viewport.height)),
+    Math.sqrt(maxPixels / (viewport.width * viewport.height)),
   )
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.round(viewport.width * density))

@@ -1,6 +1,8 @@
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { Inspector, MAX_ZOOM, MIN_ZOOM, Viewer } from './Workspace'
+import { ViewPicker } from './ViewPicker'
+import { createHistory, recordEdit, stepHistory } from './history'
 import { exportPdf, normalizeRotation, openPdf, supportsText } from './pdf'
 
 const tools = ['Organize', 'View', 'Annotate']
@@ -12,12 +14,13 @@ function Command({ icon, children, onClick, disabled, pressed }) {
 }
 
 export function App() {
-  const [blocks, setBlocks] = useState([])
-  const [activeId, setActiveId] = useState(null)
+  const [history, setHistory] = useState(createHistory)
+  const { past, current: { blocks, sources, activeId }, future } = history
   const [marked, setMarked] = useState(new Set())
   const [paneVisible, setPaneVisible] = useState(true)
   const [tool, setTool] = useState('Organize')
   const [zoom, setZoom] = useState('page')
+  const [layout, setLayout] = useState({ columns: 1, rows: 1 })
   const [zoomReadout, setZoomReadout] = useState(100)
   const [previewReady, setPreviewReady] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -32,7 +35,7 @@ export function App() {
   const textDialog = useRef(null)
   const draft = useRef(null)
   const importMode = useRef('open')
-  const sources = useRef([])
+  const openSources = useRef(new Set())
   const nextId = useRef(1)
   const groupNumber = useRef(1)
   const rangeAnchor = useRef(null)
@@ -45,13 +48,58 @@ export function App() {
   const disabled = busy || !page
   const fixedZooms = zoomSteps.includes(zoom) || typeof zoom !== 'number' ? zoomSteps : [...zoomSteps, zoom].sort((a, b) => a - b)
 
+  useEffect(() => {
+    // Keep each PDF worker alive as long as an undo or redo snapshot can restore its source.
+    const retained = new Set([...sources, ...[...past, ...future].flatMap((entry) => entry.sources)])
+    for (const source of retained) openSources.current.add(source)
+    for (const source of openSources.current) {
+      if (retained.has(source)) continue
+      openSources.current.delete(source)
+      source.task.destroy().catch(console.error)
+    }
+  }, [past, sources, future])
+
+  const changeHistory = useCallback((direction) => {
+    if (operation.current || helpDialog.current?.open || textDialog.current?.open) return
+    const next = stepHistory(history, direction)
+    if (next === history) return
+    const undoing = direction === 'undo'
+    const label = (undoing ? history.current : next.current).label
+    setHistory(next)
+    setPlacing(false)
+    setMarked(new Set())
+    rangeAnchor.current = null
+    setStatus({ message: `${undoing ? 'Undid' : 'Redid'} ${label}.` })
+  }, [history])
+
+  useEffect(() => {
+    function handleShortcut(event) {
+      if (event.defaultPrevented || event.altKey || !(event.ctrlKey || event.metaKey)) return
+      if (event.target instanceof HTMLElement &&
+          (event.target.isContentEditable || event.target.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select'))) return
+      const key = event.key.toLowerCase()
+      if (key !== 'z' && key !== 'y') return
+      if (operation.current || helpDialog.current?.open || textDialog.current?.open) return
+      const redo = key === 'y' || event.shiftKey
+      if (redo ? !future.length : !past.length) return
+      event.preventDefault()
+      changeHistory(redo ? 'redo' : 'undo')
+    }
+    window.addEventListener('keydown', handleShortcut)
+    return () => window.removeEventListener('keydown', handleShortcut)
+  }, [changeHistory, past.length, future.length])
+
+  function edit(label, changes) {
+    setHistory((previous) => recordEdit(previous, label, changes))
+  }
+
   function announce(message, error = false) {
     setStatus({ message, error })
   }
 
   function choosePage(id) {
     if (busy) return
-    setActiveId(id)
+    setHistory((previous) => ({ ...previous, current: { ...previous.current, activeId: id } }))
     setPlacing(false)
     rangeAnchor.current = blocks.find((block) => block.pages.some((item) => item.id === id))?.id ?? null
   }
@@ -102,17 +150,15 @@ export function App() {
         }
       }
       if (importedPages.length) {
+        const firstId = importedPages[0].id
         if (mode === 'open') {
-          for (const source of sources.current) source.task.destroy().catch(console.error)
-          sources.current = imports
-          setBlocks(importedPages.map(single))
+          setHistory(createHistory(importedPages.map(single), imports, firstId))
           clearMarks()
           setZoom('page')
         } else {
-          sources.current.push(...imports)
+          const next = [...blocks]
           if (mode === 'insert' && activeBlock) {
             const index = activeBlock.pages.findIndex((item) => item.id === activeId) + 1
-            const next = [...blocks]
             if (activeBlock.label) {
               const groupPages = [...activeBlock.pages]
               groupPages.splice(index, 0, ...importedPages)
@@ -120,12 +166,13 @@ export function App() {
             } else {
               next.splice(activeBlockIndex + 1, 0, ...importedPages.map(single))
             }
-            setBlocks(next)
           } else {
-            setBlocks([...blocks, ...importedPages.map(single)])
+            next.push(...importedPages.map(single))
           }
+          edit(mode === 'insert' ? 'page insertion' : 'PDF merge', {
+            blocks: next, sources: [...sources, ...imports], activeId: firstId,
+          })
         }
-        setActiveId(importedPages[0].id)
       }
       const verbs = { open: 'opened', merge: 'appended', insert: 'inserted' }
       const count = importedPages.length
@@ -160,9 +207,9 @@ export function App() {
     const group = { id: `group-${nextId.current++}`, label: `Group ${groupNumber.current++}`, pages: included }
     const next = blocks.filter((block) => !marked.has(block.id))
     next.splice(first, 0, group)
-    setBlocks(next)
+    const nextActive = included.some((item) => item.id === activeId) ? activeId : included[0].id
+    edit('page grouping', { blocks: next, activeId: nextActive })
     setMarked(new Set([group.id]))
-    if (!included.some((item) => item.id === activeId)) choosePage(included[0].id)
     rangeAnchor.current = group.id
     announce(`${included.length} pages grouped.`)
   }
@@ -170,7 +217,7 @@ export function App() {
   function ungroup() {
     const next = [...blocks]
     next.splice(activeBlockIndex, 1, ...activeBlock.pages.map(single))
-    setBlocks(next)
+    edit('ungrouping', { blocks: next })
     clearMarks()
     announce(`${activeBlock.label} ungrouped.`)
   }
@@ -182,20 +229,22 @@ export function App() {
     const target = next.findIndex((block) => block.id === targetId)
     if (!moved || target < 0) return
     const index = target + (position === 'after' ? 1 : 0)
+    if (index === blocks.indexOf(moved)) return
     next.splice(index, 0, moved)
-    setBlocks(next)
+    edit('page move', { blocks: next })
     const pagePosition = next.slice(0, index).reduce((total, block) => total + block.pages.length, 0) + 1
     announce(`${moved.label || 'Page'} moved to position ${pagePosition}.`)
   }
 
-  function editPage(id, update) {
-    setBlocks((current) => current.map((block) => block.pages.some((item) => item.id === id)
+  function editPage(id, label, update) {
+    const next = blocks.map((block) => block.pages.some((item) => item.id === id)
       ? { ...block, pages: block.pages.map((item) => item.id === id ? update(item) : item) }
-      : block))
+      : block)
+    edit(label, { blocks: next })
   }
 
   function rotatePage() {
-    editPage(activeId, (item) => ({ ...item, turns: normalizeRotation(item.turns + 90) }))
+    editPage(activeId, 'page rotation', (item) => ({ ...item, turns: normalizeRotation(item.turns + 90) }))
     announce('Page rotated clockwise.')
   }
 
@@ -204,16 +253,16 @@ export function App() {
     const next = [...blocks]
     if (remaining.length) next[activeBlockIndex] = { ...activeBlock, pages: remaining }
     else next.splice(activeBlockIndex, 1)
-    setBlocks(next)
-    choosePage((pages[pageIndex + 1] ?? pages[pageIndex - 1])?.id ?? null)
+    edit('page deletion', {
+      blocks: next,
+      activeId: (pages[pageIndex + 1] ?? pages[pageIndex - 1])?.id ?? null,
+      sources: next.length ? sources : [],
+    })
+    if (rangeAnchor.current === activeBlock.id && !remaining.length) rangeAnchor.current = null
     if (!remaining.length && marked.has(activeBlock.id)) {
       setMarked((current) => new Set([...current].filter((id) => id !== activeBlock.id)))
     }
-    if (!next.length) {
-      for (const source of sources.current) source.task.destroy().catch(console.error)
-      sources.current = []
-      clearMarks()
-    }
+    if (!next.length) clearMarks()
     announce(`Page ${pageIndex + 1} deleted.`)
   }
 
@@ -222,7 +271,7 @@ export function App() {
     beginOperation()
     announce('Preparing your PDF…')
     try {
-      const bytes = await exportPdf(pages, sources.current)
+      const bytes = await exportPdf(pages, sources)
       const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
       const link = document.createElement('a')
       link.href = url
@@ -266,7 +315,7 @@ export function App() {
       }
       if (!textDialog.current.open || !point) return
       const { id, ...coordinates } = point
-      editPage(id, (item) => ({ ...item, text: [...item.text, { ...coordinates, size, value }] }))
+      editPage(id, 'text placement', (item) => ({ ...item, text: [...item.text, { ...coordinates, size, value }] }))
       textDialog.current.close()
       announce('Text added.')
     } finally {
@@ -310,8 +359,14 @@ export function App() {
         </nav>
         <div className="file-title">{page ? page.source.file.name : 'Untitled document'}</div>
         <div className="title-actions">
+          <div className="history-actions" role="group" aria-label="Edit history">
+            <button className="title-tool" type="button" aria-label="Undo" title="Undo (Ctrl or ⌘ + Z)"
+              aria-keyshortcuts="Control+Z Meta+Z" disabled={busy || !past.length} onClick={() => changeHistory('undo')}><Icon name="undo" /></button>
+            <button className="title-tool" type="button" aria-label="Redo" title="Redo (Ctrl + Y or ⌘ + Shift + Z)"
+              aria-keyshortcuts="Control+Y Control+Shift+Z Meta+Shift+Z" disabled={busy || !future.length} onClick={() => changeHistory('redo')}><Icon name="redo" /></button>
+          </div>
           <span className="privacy"><Icon name="lock" size={14} /> <span>Local only</span></span>
-          <button className="title-help" type="button" aria-label="Help" title="Help" onClick={() => helpDialog.current.showModal()}><Icon name="help" /></button>
+          <button className="title-tool" type="button" aria-label="Help" title="Help" onClick={() => helpDialog.current.showModal()}><Icon name="help" /></button>
           <button className="button download" type="button" disabled={disabled} aria-label="Download PDF" title="Download PDF" onClick={download}><Icon name="download" /> <span>Download PDF</span></button>
         </div>
       </header>
@@ -352,17 +407,20 @@ export function App() {
       <div className={`workspace${paneVisible ? '' : ' pane-hidden'}${fileOver ? ' file-over' : ''}`}>
         <Inspector blocks={blocks} activeId={activeId} marked={marked} visible={paneVisible} busy={busy}
           onChoose={choosePage} onMark={markBlock} onMove={moveBlock} onToggle={() => setPaneVisible(false)} />
-        <Viewer page={page} pageNumber={pageIndex + 1} zoom={zoom} placing={placing} busy={busy}
-          onChoose={() => chooser('open')} onPlace={openText} onCancel={() => setPlacing(false)}
+        <Viewer pages={pages} pageIndex={pageIndex} layout={layout} zoom={zoom} placing={placing} busy={busy}
+          onChoose={() => chooser('open')} onSelect={choosePage} onPlace={openText} onCancel={() => setPlacing(false)}
           onZoomReadout={setZoomReadout} onReady={setPreviewReady} />
         {fileOver && <div className="drop-overlay"><Icon name="upload" size={28} /> Drop PDFs here</div>}
       </div>
 
       <footer className="viewbar">
         <div className="viewbar-left">
-          <button className="small-icon" type="button" aria-label={paneVisible ? 'Collapse thumbnails' : 'Show thumbnails'}
-            title={paneVisible ? 'Collapse thumbnails' : 'Show thumbnails'} aria-controls="page-pane" aria-expanded={paneVisible}
-            onClick={() => setPaneVisible(!paneVisible)}><Icon name="panel" /></button>
+          <div className="view-controls">
+            <button className="small-icon" type="button" aria-label={paneVisible ? 'Collapse thumbnails' : 'Show thumbnails'}
+              title={paneVisible ? 'Collapse thumbnails' : 'Show thumbnails'} aria-controls="page-pane" aria-expanded={paneVisible}
+              onClick={() => setPaneVisible(!paneVisible)}><Icon name="panel" /></button>
+            <ViewPicker layout={layout} onChange={(value) => { setLayout(value); setPlacing(false) }} />
+          </div>
           <span className={`status${status?.error ? ' error' : ''}${status ? '' : ' idle'}`} role="status">{status?.message ?? 'Files stay on this device'}</span>
         </div>
         <div className="viewbar-group" aria-label="Page navigation">
@@ -396,7 +454,8 @@ export function App() {
         <ul>
           <li><strong>Merge PDFs</strong> appends files. <strong>Insert PDF</strong> places all its pages after the current page.</li>
           <li>Check pages in the thumbnail pane, or Shift-click two thumbnails to select a range. Choose <strong>Group</strong>, then drag its header or use the move buttons.</li>
-          <li>Use the zoom menu for Fit page, Fit width, or a fixed percentage.</li>
+          <li>Use <strong>View</strong> at the bottom to choose a page grid, and the zoom menu for Fit page, Fit width, or a fixed percentage.</li>
+          <li>Undo or redo up to 100 recent edits from the title bar. Opening a new PDF starts a new editing history.</li>
           <li>Choose <strong>Download PDF</strong> to save the new order with its bookmarks. If you delete a bookmarked page, its bookmark title is kept without the page link.</li>
         </ul>
         <p>Use unencrypted PDFs. Combining pages can affect interactive forms, and editing can invalidate signatures.</p>
