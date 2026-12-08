@@ -1,0 +1,25 @@
+import { cp } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  base: './',
+  plugins: [{
+    name: 'pdfjs-support-files',
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        if (request.url === '/LICENSE.txt') request.url = '/LICENSE'
+        next()
+      })
+    },
+    async writeBundle({ dir }) {
+      await Promise.all(['cmaps', 'standard_fonts', 'wasm', 'iccs'].map((folder) =>
+        cp(fileURLToPath(new URL(`./node_modules/pdfjs-dist/${folder}`, import.meta.url)),
+          `${dir}/pdfjs/${folder}`, { recursive: true }),
+      ))
+      await cp('LICENSE', `${dir}/LICENSE.txt`)
+      await cp('node_modules/pdfjs-dist/LICENSE', `${dir}/PDFJS-LICENSE.txt`)
+      await cp('node_modules/pdf-lib/LICENSE.md', `${dir}/PDF-LIB-LICENSE.txt`)
+    },
+  }],
+})

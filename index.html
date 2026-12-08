@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="A free, open-source PDF editor that works locally in your browser.">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self'; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+    <meta name="theme-color" content="#12131c">
+    <title>PDF Desk — Private PDF Editor</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="./src/styles.css">
+    <script type="module" src="./src/main.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="shell topbar-inner">
+        <a class="brand" href="./"><img src="/favicon.svg" alt="" width="36" height="36"> PDF<span>Desk</span></a>
+        <button id="help" class="button quiet help-button" type="button"><span data-icon="help"></span> <span>Help</span></button>
+      </div>
+    </header>
+    <main class="shell">
+      <header class="intro">
+        <div>
+          <h1>PDF editor</h1>
+          <p>Rearrange pages, merge files, and add text. Right in your browser.</p>
+        </div>
+        <span class="local-badge"><span data-icon="shield"></span> Local processing</span>
+      </header>
+      <section class="editor" aria-label="PDF editor workspace">
+        <div class="toolbar">
+          <div class="toolbar-group">
+            <button class="button secondary" id="open" type="button"><span data-icon="folder"></span> Open PDF</button>
+            <button class="button quiet" id="add" type="button" disabled><span data-icon="plus"></span> Add PDF</button>
+          </div>
+          <button class="button primary" id="download" type="button" disabled><span data-icon="download"></span> <span>Download PDF</span></button>
+        </div>
+        <input id="file" type="file" accept=".pdf,application/pdf" multiple hidden>
+        <div id="drop-zone" class="canvas-area">
+          <div id="empty" class="empty">
+            <div class="doc-art" aria-hidden="true">
+              <div class="art-orbit"></div>
+              <div class="paper paper-back"></div>
+              <div class="paper paper-front"><span class="paper-fold"></span><span class="paper-label">PDF</span><i></i><i></i><i></i></div>
+              <span class="spark spark-left">+</span><span class="spark spark-right">+</span>
+            </div>
+            <h2>Drop your PDFs here</h2>
+            <p>Choose one or more PDF files to start editing.</p>
+            <button class="button primary choose" id="choose" type="button"><span data-icon="upload"></span> Choose PDF files</button>
+          </div>
+          <div id="workspace" class="workspace" hidden>
+            <aside class="pages" aria-label="Document pages">
+              <div class="pages-head"><h2>Pages</h2><span id="page-count"></span></div>
+              <ol id="page-list"></ol>
+            </aside>
+            <div class="preview">
+              <div class="preview-toolbar" aria-label="Page actions">
+                <span id="page-label" class="page-label"></span>
+                <div class="toolbar-group page-actions">
+                  <button class="button icon-button" id="earlier" aria-label="Move page earlier" title="Move page earlier" type="button"><span data-icon="left"></span></button>
+                  <button class="button icon-button" id="later" aria-label="Move page later" title="Move page later" type="button"><span data-icon="right"></span></button>
+                  <button class="button icon-button" id="rotate" aria-label="Rotate page clockwise" title="Rotate page clockwise" type="button"><span data-icon="rotate"></span></button>
+                  <button class="button icon-button danger" id="remove" aria-label="Delete page" title="Delete page" type="button"><span data-icon="trash"></span></button>
+                  <button class="button secondary text-button" id="text" type="button" aria-pressed="false"><span data-icon="text"></span> Add text</button>
+                </div>
+              </div>
+              <div id="viewer" class="viewer" aria-busy="false"><div id="sheet" class="sheet"></div></div>
+            </div>
+          </div>
+        </div>
+        <div id="status" class="status" role="status"></div>
+      </section>
+      <footer class="footer">
+        <p><span data-icon="lock"></span> Your files stay on your device.</p>
+        <p><a href="https://github.com/kemlewis/pdf-desk">Source on GitHub</a> <span class="footer-dot" aria-hidden="true"></span> <a href="./LICENSE.txt">MIT License</a></p>
+      </footer>
+    </main>
+    <dialog id="help-dialog">
+      <form method="dialog">
+        <div class="dialog-heading"><h2>Using PDF Desk</h2><button class="button icon-button" aria-label="Close help"><span data-icon="close"></span></button></div>
+        <ul>
+          <li>Open a PDF or drop several files into the workspace. Use <strong>Add PDF</strong> to append more.</li>
+          <li>Select a page to move, rotate, or delete it.</li>
+          <li>Choose <strong>Add text</strong> and click where the text should start. You can also use Enter on the focused preview to place text at a default position.</li>
+          <li>Choose <strong>Download PDF</strong> to save the edited file.</li>
+        </ul>
+        <p>Use unencrypted PDFs. Merging, removing, or reordering pages may drop document-level features such as bookmarks and interactive forms. Editing a signed PDF can invalidate its signatures.</p>
+      </form>
+    </dialog>
+    <dialog id="text-dialog">
+      <form id="text-form" method="dialog">
+        <div class="dialog-heading"><h2>Add text</h2><button class="button icon-button" aria-label="Cancel adding text" formnovalidate value="cancel"><span data-icon="close"></span></button></div>
+        <label for="annotation-text">Text</label>
+        <input id="annotation-text" maxlength="160" required autocomplete="off" autofocus>
+        <label for="annotation-size">Size (pt)</label>
+        <input id="annotation-size" type="number" min="6" max="96" value="18" required>
+        <p class="form-error" id="text-error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button class="button secondary" formnovalidate value="cancel">Cancel</button>
+          <button class="button primary" value="apply">Place text</button>
+        </div>
+      </form>
+    </dialog>
+    <noscript><p class="shell">Enable JavaScript to edit PDFs on your device.</p></noscript>
+  </body>
+</html>
