@@ -302,21 +302,21 @@ export function App() {
       }} />
 
       <header className="titlebar">
-        <a className="brand" href="./"><img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="31" height="31" />PDF Desk</a>
-        <div className="file-title">{page ? page.source.file.name : 'Untitled document'}</div>
-        <div className="title-actions">
-          <span className="privacy"><Icon name="lock" size={14} /> <span>Local only</span></span>
-          <button className="title-help" type="button" aria-label="Help" title="Help" onClick={() => helpDialog.current.showModal()}><Icon name="help" /></button>
-          <button className="button download" type="button" disabled={disabled} onClick={download}><Icon name="download" /> <span>Download PDF</span></button>
-        </div>
-      </header>
-
-      <div className="ribbon">
+        <a className="brand" href="./" aria-label="PDF Desk"><img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="31" height="31" /><span>PDF Desk</span></a>
         <nav aria-label="Tool groups" className="tool-tabs">
           {tools.map((item) => (
             <button key={item} type="button" aria-pressed={item === tool} onClick={() => { setTool(item); setPlacing(false) }}>{item}</button>
           ))}
         </nav>
+        <div className="file-title">{page ? page.source.file.name : 'Untitled document'}</div>
+        <div className="title-actions">
+          <span className="privacy"><Icon name="lock" size={14} /> <span>Local only</span></span>
+          <button className="title-help" type="button" aria-label="Help" title="Help" onClick={() => helpDialog.current.showModal()}><Icon name="help" /></button>
+          <button className="button download" type="button" disabled={disabled} aria-label="Download PDF" title="Download PDF" onClick={download}><Icon name="download" /> <span>Download PDF</span></button>
+        </div>
+      </header>
+
+      <div className="ribbon">
         <div className="commands" aria-label={`${tool} tools`}>
           <Command icon="folder" onClick={() => chooser('open')} disabled={busy}>Open PDF</Command>
           <span className="separator" aria-hidden="true" />
