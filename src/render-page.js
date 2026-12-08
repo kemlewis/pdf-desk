@@ -1,5 +1,6 @@
 import { normalizeRotation } from './pdf'
 import { sizeForSignature, textLineSpacing } from './annotations'
+import { layoutText, textFonts } from './text-layout'
 
 const signatureImages = new WeakMap()
 
@@ -16,7 +17,7 @@ export function pageViewport(pdfPage, turns, scale) {
   return pdfPage.getViewport({ scale, rotation: normalizeRotation(pdfPage.rotate + turns) })
 }
 
-export function renderPage(pdfPage, page, viewport, maxPixels = 8_000_000, editingText) {
+export function renderPage(pdfPage, page, viewport, maxPixels = 8_000_000, editingText, overlaySignatures = false) {
   const density = Math.min(
     window.devicePixelRatio || 1,
     2,
@@ -36,6 +37,7 @@ export function renderPage(pdfPage, page, viewport, maxPixels = 8_000_000, editi
     context.setTransform(...transform)
     const regions = []
     const points = viewport.scale * pdfPage.userUnit
+    const textMeasure = page.text.some((text) => text.boxWidth) ? (await import('./text-fonts')).textMeasure : null
     function draw(annotation, paint) {
       const [x, y] = viewport.convertToViewportPoint(annotation.x, annotation.y)
       const angle = viewport.rotation - annotation.angle
@@ -48,6 +50,16 @@ export function renderPage(pdfPage, page, viewport, maxPixels = 8_000_000, editi
     }
     page.text.forEach((annotation, index) => draw(annotation, () => {
       const size = annotation.size * points
+      if (annotation.boxWidth) {
+        const { runs } = layoutText(annotation, textMeasure(annotation))
+        context.fillStyle = annotation.color
+        context.font = `${annotation.italic ? 'italic ' : ''}${annotation.bold ? 'bold ' : ''}${size}px ${textFonts[annotation.family].css}`
+        if (index !== editingText) {
+          runs.forEach(({ x, y, value }) => context.fillText(value, x * points, y * points))
+        }
+        return { kind: 'text', index, width: annotation.boxWidth * points,
+          height: annotation.boxHeight * points, baseline: size * .85 }
+      }
       context.fillStyle = '#000'
       context.font = `${size}px Arial, sans-serif`
       const lines = annotation.value.split('\n')
@@ -57,7 +69,7 @@ export function renderPage(pdfPage, page, viewport, maxPixels = 8_000_000, editi
       return { kind: 'text', index, width: Math.max(...lines.map((line) => context.measureText(line).width)),
         height: size * (1.25 + (lines.length - 1) * textLineSpacing), baseline: size * .85 }
     }))
-    for (const [index, signature] of (page.signatures ?? []).entries()) {
+    for (const [index, signature] of (overlaySignatures ? [] : page.signatures ?? []).entries()) {
       const image = await loadSignature(signature)
       draw(signature, () => {
         const size = sizeForSignature(signature)

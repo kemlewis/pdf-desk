@@ -3,6 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { Icon } from './Icon'
 import { TextEditor } from './TextEditor'
 import { CommentEditor } from './CommentEditor'
+import { SignatureBox } from './SignatureBox'
 import { commentSize } from './annotations'
 import { pageViewport, renderPage } from './render-page'
 import { firstVisibleRow } from './visible-row'
@@ -202,9 +203,11 @@ export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, o
 
 function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom, active, selected, grid, placing, busy,
   onSelect, onPlace, onCancel, onZoomReadout, onReady, showAnnotations, onEditAnnotation,
-  annotationEditor, onSaveAnnotation, onCloseAnnotation, onMoveAnnotation, onDeleteAnnotation }) {
+  annotationEditor, onSaveAnnotation, onCloseAnnotation, onMoveAnnotation, onDeleteAnnotation,
+  selectedSignature, onSelectSignature, onChangeSignature, onDeleteSignature, onDeselectSignature }) {
   const canvasHost = useRef(null)
   const [complete, setComplete] = useState(null)
+  const { id, text, turns } = page
   const loaded = usePage(page)
   const pdfPage = loaded?.pdfPage
   const editing = showAnnotations && annotationEditor?.id === page.id ? annotationEditor : null
@@ -216,8 +219,10 @@ function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom,
   if (base && zoom === 'page') {
     scale = ACTUAL_SIZE * Math.max(0.05, Math.min(width / base.width, height / base.height))
   }
-  const ready = Boolean(complete?.page === page && complete?.pdfPage === pdfPage && complete?.scale === scale && !complete?.error)
-  const error = loaded?.error || (complete?.page === page && complete?.scale === scale && complete?.error)
+  const currentPreview = complete?.id === id && complete.pdfPage === pdfPage && complete.scale === scale &&
+    complete.text === text && complete.turns === turns
+  const ready = Boolean(currentPreview && !complete.error)
+  const error = loaded?.error || (currentPreview && complete.error)
   useEffect(() => {
     if (active) onZoomReadout(Math.round(100 * scale / ACTUAL_SIZE))
   }, [active, scale, onZoomReadout])
@@ -230,22 +235,22 @@ function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom,
   useEffect(() => {
     if (!pdfPage || !canRender) return
     const target = canvasHost.current
-    const viewport = pageViewport(pdfPage, page.turns, scale)
-    const draw = renderPage(pdfPage, page, viewport, grid ? 1_500_000 : undefined, editingIndex)
+    const viewport = pageViewport(pdfPage, turns, scale)
+    const draw = renderPage(pdfPage, { text }, viewport, grid ? 1_500_000 : undefined, editingIndex, true)
     let current = true
     draw.ready.then(
       ({ canvas, regions }) => {
         if (!current) return
         target.replaceChildren(canvas)
-        setComplete({ page, pdfPage, scale, viewport, regions })
+        setComplete({ id, text, turns, pdfPage, scale, viewport, regions })
       },
-      () => { if (current) setComplete({ page, pdfPage, scale, error: true }) },
+      () => { if (current) setComplete({ id, text, turns, pdfPage, scale, error: true }) },
     )
     return () => {
       current = false
       draw.cancel()
     }
-  }, [page, pdfPage, scale, canRender, grid, editingIndex])
+  }, [id, text, turns, pdfPage, scale, canRender, grid, editingIndex])
 
   function pick(horizontal, vertical) {
     const { viewport } = complete
@@ -269,7 +274,7 @@ function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom,
     : placing === 'text' ? 'Place text on this page'
     : placing?.moving ? 'Move annotation on this page' : 'Place signature on this page'
   const Editor = editing?.kind === 'comment' ? CommentEditor : TextEditor
-  const viewport = complete?.viewport
+  const viewport = complete?.id === page.id ? complete.viewport : null
   const pins = page.comments ?? []
   const newComment = editing?.kind === 'comment' && editing.index === undefined ? editing : null
   const points = viewport && pdfPage ? viewport.scale * pdfPage.userUnit : 1
@@ -302,7 +307,7 @@ function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom,
           }
         }} />
         {ready && showAnnotations && !placing && !busy && !editing && complete.regions.map(({ kind, index, x, y, angle, width, height, baseline }) => {
-          const label = kind === 'text' ? `Edit text: ${page.text[index].value}` : `Edit signature ${index + 1}`
+          const label = `Edit text: ${page.text[index].value}`
           return <button key={`${kind}-${index}`} type="button" className="annotation-hit" aria-label={label} title={label}
             style={{ left: x, top: y, width: Math.max(width, 14), height: Math.max(height, 14),
               transform: `rotate(${angle}deg)${kind === 'text' ? ` translateY(-${baseline}px)` : ''}` }}
@@ -311,6 +316,14 @@ function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom,
               else onEditAnnotation(page, kind, index)
             }} />
         })}
+        {viewport && (page.signatures ?? []).map((signature, index) => (
+          <SignatureBox key={index} signature={signature} index={index} viewport={viewport} points={points}
+            interactive={showAnnotations && !busy && !placing && !editing}
+            selected={selectedSignature?.id === page.id && selectedSignature.index === index}
+            onSelect={() => onSelectSignature(page.id, index)} onPageSelect={(event) => onSelect(page.id, event)}
+            onChange={(changes) => onChangeSignature(page.id, index, changes)}
+            onDelete={() => onDeleteSignature(page.id, index)} onDeselect={onDeselectSignature} />
+        ))}
         {ready && (newComment ? [...pins, newComment] : pins).map((comment, index) => {
           const [x, y] = viewport.convertToViewportPoint(comment.x, comment.y)
           const draft = comment === newComment
@@ -471,7 +484,7 @@ export function Viewer({ pages, pageIndex, marked, layout, scrollMode, wheelThre
         onPageTurn(event.key === 'PageDown' ? 1 : -1)
       }}
       onTouchStart={(event) => {
-        touchStart.current = pageTurns && !event.target.closest('.inline-text-editor, .inline-comment-editor') && event.touches.length === 1
+        touchStart.current = pageTurns && !event.target.closest('.inline-text-editor, .inline-comment-editor, .placed-signature') && event.touches.length === 1
           ? { x: event.touches[0].clientX, y: event.touches[0].clientY }
           : null
       }}

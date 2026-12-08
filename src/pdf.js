@@ -1,5 +1,6 @@
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { signatureOrigin, textLineSpacing } from './annotations'
+import { fontName, inkColor, layoutText } from './text-layout'
 
 const supportFiles = new URL(
   import.meta.env.DEV ? './node_modules/pdfjs-dist/' : './pdfjs/',
@@ -37,7 +38,7 @@ export function normalizeRotation(angle) {
 }
 
 export async function exportPdf(pages, importedSources, { signing = false } = {}) {
-  const { degrees, PDFDict, PDFDocument, PDFName, PDFSignature, StandardFonts } = await import('pdf-lib')
+  const { degrees, PDFDict, PDFDocument, PDFName, PDFSignature, rgb } = await import('pdf-lib')
   const firstSource = pages[0].source
   const originalOrder = importedSources.length === 1 && pages.length === firstSource.document.numPages &&
     pages.every((page, index) => page.source === firstSource && page.number === index + 1)
@@ -78,7 +79,8 @@ export async function exportPdf(pages, importedSources, { signing = false } = {}
     await copyDocumentNavigation(output, sources, copies)
   }
 
-  const font = pages.some((page) => page.text.length) ? await output.embedFont(StandardFonts.Helvetica) : null
+  const fonts = new Map()
+  for (const name of new Set(pages.flatMap((page) => page.text.map(fontName)))) fonts.set(name, await output.embedFont(name))
   const addPageComments = pages.some((page) => page.comments?.length) ? (await import('./comments.js')).addPageComments : null
   const signatureImages = new Map()
   for (const page of pages) {
@@ -91,8 +93,23 @@ export async function exportPdf(pages, importedSources, { signing = false } = {}
     if (page.turns) {
       outputPage.setRotation(degrees(normalizeRotation(outputPage.getRotation().angle + page.turns)))
     }
-    for (const { value, x, y, size, angle } of page.text) {
-      outputPage.drawText(value, { x, y, size, lineHeight: size * textLineSpacing, rotate: degrees(angle), font })
+    for (const annotation of page.text) {
+      const { value, x, y, size, angle, boxWidth, color } = annotation
+      const font = fonts.get(fontName(annotation))
+      const options = { x, y, size, lineHeight: size * textLineSpacing, rotate: degrees(angle), font }
+      if (!boxWidth) {
+        outputPage.drawText(value, options)
+        continue
+      }
+      const { runs } = layoutText(annotation, (text) => font.widthOfTextAtSize(text, size))
+      const radians = angle * Math.PI / 180
+      const sin = Math.sin(radians)
+      const cos = Math.cos(radians)
+      for (const run of runs) {
+        if (!run.value) continue
+        outputPage.drawText(run.value, { ...options, x: x + run.x * cos + run.y * sin,
+          y: y + run.x * sin - run.y * cos, color: rgb(...inkColor(color)) })
+      }
     }
     for (const signature of page.signatures ?? []) {
       outputPage.drawImage(signatureImages.get(signature.png), {
@@ -102,16 +119,4 @@ export async function exportPdf(pages, importedSources, { signing = false } = {}
     addPageComments?.(outputPage, page.comments)
   })
   return output.save()
-}
-
-export async function supportsText(value) {
-  const { PDFDocument, StandardFonts } = await import('pdf-lib')
-  const document = await PDFDocument.create()
-  const font = await document.embedFont(StandardFonts.Helvetica)
-  try {
-    for (const line of value.split('\n')) font.encodeText(line)
-    return true
-  } catch {
-    return false
-  }
 }

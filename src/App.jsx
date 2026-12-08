@@ -3,6 +3,8 @@ import { Icon } from './Icon'
 import { Inspector, MAX_ZOOM, MIN_ZOOM, Viewer } from './Workspace'
 import { ViewPicker } from './ViewPicker'
 import { SignatureDialog } from './SignatureDialog'
+import { SignatureMenu } from './SignatureMenu'
+import { readSignatures, removeSignature, writeSignature } from './signature-library'
 import { CertificateDialog } from './CertificateDialog'
 import { VerificationDialog } from './VerificationDialog'
 import { createHistory, recordEdit, stepHistory } from './history'
@@ -78,6 +80,8 @@ export function App() {
   const [placing, setPlacing] = useState(false)
   const [point, setPoint] = useState(null)
   const [signatureEdit, setSignatureEdit] = useState(null)
+  const [selectedSignature, setSelectedSignature] = useState(null)
+  const [savedSignatures, setSavedSignatures] = useState([])
   const [verifyFile, setVerifyFile] = useState(null)
   const input = useRef(null)
   const helpDialog = useRef(null)
@@ -102,6 +106,7 @@ export function App() {
   const activeBlock = blocks[activeBlockIndex]
   const groupPageIndex = activeBlock?.label ? activeBlock.pages.findIndex((item) => item.id === activeId) : -1
   const page = pages[pageIndex]
+  const selectedArtwork = pages.find((item) => item.id === selectedSignature?.id)?.signatures?.[selectedSignature.index]
   const markedBlocks = blocks.filter((block) => block.pages.some((item) => marked.has(item.id)))
   const canGroup = marked.size > 1 && (markedBlocks.length > 1 || markedBlocks[0]?.pages.length > marked.size)
   const selectionLabel = !paneVisible && marked.size ? `${marked.size} selected` : ''
@@ -216,6 +221,7 @@ export function App() {
     const label = (undoing ? history.current : next.current).label
     setHistory(next)
     setPlacing(false)
+    setSelectedSignature(null)
     setMarked(new Set())
     rangeAnchor.current = null
     setStatus({ message: `${undoing ? 'Undid' : 'Redid'} ${label}.` })
@@ -247,6 +253,12 @@ export function App() {
     setStatus({ message, error })
   }
 
+  useEffect(() => {
+    let mounted = true
+    readSignatures().then((saved) => { if (mounted) setSavedSignatures(saved) }).catch(() => {})
+    return () => { mounted = false }
+  }, [])
+
   const showVisiblePage = useCallback((id) => {
     if (operation.current || settingsDialog.current?.open ||
         signatureDialog.current?.open || certificateDialog.current?.open || verificationDialog.current?.open) return
@@ -261,6 +273,7 @@ export function App() {
     setHistory((previous) => ({ ...previous, current: { ...previous.current, activeId: id } }))
     setPlacing(false)
     setPoint(null)
+    setSelectedSignature(null)
   }
 
   function jumpToPage(id) {
@@ -550,6 +563,7 @@ export function App() {
   function startAnnotation(kind) {
     const enabling = placing !== kind
     setPoint(null)
+    setSelectedSignature(null)
     setPlacing(enabling ? kind : false)
     if (enabling) announce(`Click the page to place ${kind === 'text' ? 'text' : 'a comment'}, or press Enter to use the upper left.`)
   }
@@ -557,11 +571,8 @@ export function App() {
   function editAnnotation(item, kind, index) {
     viewPage(item.id)
     const annotation = item[annotationFields[kind]][index]
-    if (kind === 'signature') setSignatureEdit({ id: item.id, index, annotation })
-    else {
-      setTool('Annotate')
-      setPoint({ ...annotation, id: item.id, index, kind })
-    }
+    setTool('Annotate')
+    setPoint({ ...annotation, id: item.id, index, kind })
   }
 
   function changeAnnotation(id, kind, index, label, changes) {
@@ -597,26 +608,68 @@ export function App() {
       changeAnnotation(id, placing.kind, placing.index, `${placing.kind} move`, changes)
       announce('Annotation moved.')
     } else {
+      const index = pages.find((item) => item.id === id)?.signatures?.length ?? 0
       changeAnnotation(id, 'signature', undefined, 'signature placement', { ...placing.signature, x, y, angle })
+      setSelectedSignature({ id, index })
       announce('Signature added.')
     }
     setPlacing(false)
   }
 
-  function saveSignature(signature) {
-    if (signatureEdit.annotation) {
-      changeAnnotation(signatureEdit.id, 'signature', signatureEdit.index, 'signature resize', signature)
-      announce('Signature updated.')
-    } else {
-      setPlacing({ signature })
-      announce('Click the page to place the signature, or press Enter to use the upper left.')
+  function selectPlacedSignature(id, index) {
+    if (selectedSignature?.id === id && selectedSignature.index === index) return
+    viewPage(id)
+    setSelectedSignature({ id, index })
+  }
+
+  function deletePlacedSignature(id, index) {
+    deleteAnnotation(id, 'signature', index)
+    setSelectedSignature(null)
+  }
+
+  function placeSignature({ png, aspect, width }) {
+    setSelectedSignature(null)
+    setPlacing({ signature: { png, aspect, width } })
+    announce('Click the page to place the signature, or press Enter to use the upper left.')
+  }
+
+  async function saveArtwork(signature, label, id = crypto.randomUUID()) {
+    try {
+      const entry = { ...signature, label, id }
+      await writeSignature(entry)
+      setSavedSignatures((current) => [...current.filter((item) => item.id !== id), entry])
+      return true
+    } catch {
+      announce('Browser storage could not save this signature.', true)
+      return false
     }
   }
 
-  function saveAnnotation({ value, size }) {
+  function saveSignature(signature, label) {
+    const editing = signatureEdit.annotation
+    if (!editing) placeSignature(signature)
+    if (label) saveArtwork(signature, label, editing?.id).then((saved) => {
+      if (saved && editing) announce('Saved signature updated.')
+    })
+  }
+
+  async function deleteSavedSignature(id) {
+    try {
+      await removeSignature(id)
+      setSavedSignatures((current) => current.filter((signature) => signature.id !== id))
+      announce('Saved signature deleted.')
+    } catch {
+      announce('The saved signature could not be deleted.', true)
+    }
+  }
+
+  function saveAnnotation({ value, ...format }) {
     const { id, index, kind, x, y, angle } = point
-    if (point.value !== value || point.size !== size) {
-      const changes = kind === 'text' ? { x, y, angle, size, value }
+    if (point.value !== value || Object.entries(format).some(([key, current]) => point[key] !== current)) {
+      const baselineShift = kind === 'text' ? (format.size - (point.size ?? 18)) * .85 : 0
+      const radians = angle * Math.PI / 180
+      const changes = kind === 'text'
+        ? { ...format, x: x + baselineShift * Math.sin(radians), y: y - baselineShift * Math.cos(radians), angle, value }
         : { x, y, value, uuid: point.uuid ?? crypto.randomUUID(), modified: Date.now() }
       changeAnnotation(id, kind, index, `${kind} ${index === undefined ? 'placement' : 'edit'}`, changes)
       announce(`${annotationLabels[kind]} ${index === undefined ? 'added' : 'updated'}.`)
@@ -655,7 +708,9 @@ export function App() {
         <a className="brand" href="./" aria-label="PDF Desk"><img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="31" height="31" /><span>PDF Desk</span></a>
         <nav aria-label="Tool groups" className="tool-tabs">
           {tools.map((item) => (
-            <button key={item} type="button" aria-pressed={item === tool} onClick={() => { setTool(item); setPlacing(false); setPoint(null) }}>{item}</button>
+            <button key={item} type="button" aria-pressed={item === tool} onClick={() => {
+              setTool(item); setPlacing(false); setPoint(null); setSelectedSignature(null)
+            }}>{item}</button>
           ))}
         </nav>
         <div className="file-title">{page ? page.source.file.name : 'Untitled document'}</div>
@@ -712,7 +767,15 @@ export function App() {
             <Command icon="text" disabled={disabled || !previewReady} pressed={placing === 'text'} onClick={() => startAnnotation('text')}>Add text</Command>
             <Command icon="comment" disabled={disabled || !previewReady} pressed={placing === 'comment'}
               onClick={() => startAnnotation('comment')}>Add comment</Command>
-            <Command icon="signature" disabled={disabled || !previewReady || !!point} onClick={() => { setPlacing(false); setSignatureEdit({}) }}>Add signature</Command>
+            <div className="signature-split">
+              <Command icon="signature" disabled={disabled || !previewReady || !!point}
+                onClick={() => { setPlacing(false); setSelectedSignature(null); setSignatureEdit({}) }}>Add signature</Command>
+              <SignatureMenu signatures={savedSignatures} disabled={busy || !!point} placeDisabled={disabled || !previewReady}
+                onPlace={placeSignature} onDelete={deleteSavedSignature}
+                onEdit={(annotation) => { setPlacing(false); setSelectedSignature(null); setSignatureEdit({ annotation }) }} />
+            </div>
+            {selectedArtwork && <Command icon="trash" disabled={busy} onClick={() =>
+              deletePlacedSignature(selectedSignature.id, selectedSignature.index)}>Delete signature</Command>}
             <Command icon="lock" disabled={disabled || !!point} onClick={() => { setPlacing(false); certificateDialog.current.showModal() }}>Sign and export</Command>
             <Command icon="check" disabled={disabled || !!point} onClick={() => { setPlacing(false); setVerifyFile(page.source.file) }}>Verify signatures</Command>
           </>}
@@ -727,6 +790,10 @@ export function App() {
           scrollMode={scrollMode} wheelThreshold={sensitivities[sensitivity]} navigation={navigation}
           onVisiblePage={showVisiblePage} onPageTurn={turnPage} showAnnotations={tool === 'Annotate'} onEditAnnotation={editAnnotation}
           annotationEditor={point} onSaveAnnotation={saveAnnotation} onCloseAnnotation={() => setPoint(null)}
+          selectedSignature={selectedSignature} onSelectSignature={selectPlacedSignature}
+          onChangeSignature={(id, index, changes) => changeAnnotation(id, 'signature', index,
+            changes.width === undefined ? 'signature move' : 'signature resize', changes)}
+          onDeleteSignature={deletePlacedSignature} onDeselectSignature={() => setSelectedSignature(null)}
           onMoveAnnotation={() => { moveAnnotation(point.id, point.kind, point.index); setPoint(null) }}
           onDeleteAnnotation={() => { deleteAnnotation(point.id, point.kind, point.index); setPoint(null) }}
           onChoose={() => chooser('open')} onSelect={choosePage} onPlace={placeAnnotation} onCancel={() => setPlacing(false)}
@@ -826,7 +893,8 @@ export function App() {
           <li><strong>Merge PDFs</strong> appends files. <strong>Insert PDF</strong> places all its pages after the current page.</li>
           <li>Click a page and then Shift-click another to select the range in either view. Ctrl-click or Command-click toggles one page. Choose <strong>Group</strong> to move the selection as a block.</li>
           <li>Drag individual thumbnails within or between groups. Drag a group by its header to move it as a block.</li>
-          <li>Choose <strong>Annotate → Add text</strong> and click a page to type directly into a text box. Click added text or a visible signature to edit, move, or delete it.</li>
+          <li>Choose <strong>Annotate → Add text</strong> and click a page to type and format text on the page.</li>
+          <li>Select a placed signature to drag or resize it. Arrow keys nudge it and Shift preserves proportions during resize. Use the arrow beside <strong>Add signature</strong> to manage saved signatures.</li>
           <li>Choose <strong>Annotate → Add comment</strong> and click a page to place a sticky note. Saved comments stay interactive in the exported PDF.</li>
           <li>Choose <strong>Annotate → Sign and export</strong> to apply a digital signature with a .p12 or .pfx certificate. The certificate stays outside reload recovery.</li>
           <li>Choose <strong>Annotate → Verify signatures</strong> to check the digital signatures on the original PDF for the selected page.</li>
@@ -839,8 +907,6 @@ export function App() {
         <p className="help-links"><a href="https://github.com/kemlewis/pdf-desk">Source on GitHub</a><a href="./LICENSE.txt">MIT License</a></p>
       </dialog>
       {signatureEdit && <SignatureDialog dialogRef={signatureDialog} annotation={signatureEdit.annotation} onSave={saveSignature}
-        onMove={() => moveAnnotation(signatureEdit.id, 'signature', signatureEdit.index)}
-        onDelete={() => deleteAnnotation(signatureEdit.id, 'signature', signatureEdit.index)}
         onClose={() => setSignatureEdit(null)} />}
       <CertificateDialog dialogRef={certificateDialog} onSign={signAndExport} />
       {verifyFile && <VerificationDialog dialogRef={verificationDialog} file={verifyFile} onClose={() => setVerifyFile(null)} />}

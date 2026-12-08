@@ -47,9 +47,11 @@ function typedSignature(value) {
   return signatureFromCanvas(canvas, true)
 }
 
-export function SignatureDialog({ dialogRef, annotation, onSave, onMove, onDelete, onClose }) {
-  const [mode, setMode] = useState('Type')
+export function SignatureDialog({ dialogRef, annotation, onSave, onClose }) {
+  const [mode, setMode] = useState(annotation ? 'Current image' : 'Type')
   const [value, setValue] = useState('')
+  const [keep, setKeep] = useState(Boolean(annotation))
+  const [label, setLabel] = useState(annotation?.label ?? '')
   const [upload, setUpload] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -122,15 +124,16 @@ export function SignatureDialog({ dialogRef, annotation, onSave, onMove, onDelet
   function submit(event) {
     event.preventDefault()
     const width = Number(new FormData(event.currentTarget).get('width'))
-    let image = annotation
-    if (!image && mode === 'Type' && value.trim()) image = typedSignature(value.trim())
-    if (!image && mode === 'Draw' && pad.current && !pad.current.isEmpty()) image = signatureFromCanvas(canvas.current, true)
-    if (!image && mode === 'Upload') image = upload
+    let image
+    if (mode === 'Current image') image = annotation
+    if (mode === 'Type' && value.trim()) image = typedSignature(value.trim())
+    if (mode === 'Draw' && pad.current && !pad.current.isEmpty()) image = signatureFromCanvas(canvas.current, true)
+    if (mode === 'Upload') image = upload
     if (!image) {
       setError({ Type: 'Enter your name.', Draw: 'Draw your signature first.', Upload: 'Choose a signature image.' }[mode])
       return
     }
-    onSave({ png: image.png, aspect: image.aspect, width })
+    onSave({ png: image.png, aspect: image.aspect, width }, keep ? (label.trim() || value.trim() || 'Signature') : null)
     dialogRef.current.close()
   }
 
@@ -146,36 +149,37 @@ export function SignatureDialog({ dialogRef, annotation, onSave, onMove, onDelet
       }}>
       <form onSubmit={submit}>
         <div className="dialog-heading">
-          <h2 id="signature-heading">{annotation ? 'Edit signature' : 'Add signature'}</h2>
+          <h2 id="signature-heading">{annotation ? 'Edit saved signature' : 'Add signature'}</h2>
           <button className="small-icon" type="button" aria-label="Close signature dialog"
             onClick={() => dialogRef.current.close()}><Icon name="close" /></button>
         </div>
-        {!annotation && <div className="signature-modes" aria-label="Signature input">
-          {modes.map((option) => <button key={option} type="button" className="button neutral" aria-pressed={mode === option}
+        <div className="signature-modes" aria-label="Signature input">
+          {(annotation ? ['Current image', ...modes] : modes).map((option) => <button key={option} type="button" className="button neutral" aria-pressed={mode === option}
             onClick={() => { setMode(option); setError('') }}>{option}</button>)}
-        </div>}
-        {!annotation && <div hidden={mode !== 'Type'}>
+        </div>
+        <div hidden={mode !== 'Type'}>
           <label htmlFor="signature-name">Name</label>
           <input id="signature-name" value={value} maxLength={80} autoComplete="off" onChange={(event) => setValue(event.target.value)} />
           {value.trim() && <div className="typed-signature-preview">{value}</div>}
-        </div>}
-        {!annotation && <div hidden={mode !== 'Draw'} className="signature-draw">
+        </div>
+        <div hidden={mode !== 'Draw'} className="signature-draw">
           <canvas ref={canvas} className="signature-canvas" aria-label="Draw your signature" />
           <button className="button neutral" type="button" onClick={() => { pad.current?.clear(); setError('') }}>Clear drawing</button>
-        </div>}
-        {!annotation && <div hidden={mode !== 'Upload'}>
+        </div>
+        <div hidden={mode !== 'Upload'}>
           <label htmlFor="signature-image">Signature image</label>
           <input id="signature-image" type="file" accept="image/png,image/jpeg,image/webp"
             onChange={(event) => loadImage(event.target.files[0])} />
-        </div>}
-        {(annotation || (mode === 'Upload' && upload)) &&
-          <img className="signature-preview" src={(annotation || upload).png} alt="Signature preview" />}
+        </div>
+        {(mode === 'Current image' || (mode === 'Upload' && upload)) &&
+          <img className="signature-preview" src={(mode === 'Current image' ? annotation : upload).png} alt="Signature preview" />}
         <label htmlFor="signature-width">Width (pt)</label>
         <input id="signature-width" type="number" name="width" min={12} max={360} defaultValue={annotation?.width ?? 120} required />
+        {!annotation && <label className="signature-save-option"><input type="checkbox" checked={keep}
+          onChange={(event) => setKeep(event.target.checked)} /> Save for reuse on this device</label>}
+        {keep && <label>Saved signature label <input maxLength={80} value={label} onChange={(event) => setLabel(event.target.value)} /></label>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="dialog-actions">
-          {annotation && <button className="button neutral" type="button" onClick={() => { onMove(); dialogRef.current.close() }}>Move</button>}
-          {annotation && <button className="button neutral" type="button" onClick={() => { onDelete(); dialogRef.current.close() }}>Delete</button>}
           <button className="button neutral" type="button" onClick={() => dialogRef.current.close()}>Cancel</button>
           <button className="button primary" type="submit" disabled={loading && mode === 'Upload'}>
             {annotation ? 'Save signature' : 'Place signature'}
