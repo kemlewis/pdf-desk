@@ -7,7 +7,7 @@ const options = Array.from({ length: maximum ** 2 }, (_, index) => ({
   rows: Math.floor(index / maximum) + 1,
 }))
 
-export function ViewPicker({ layout, onChange }) {
+export function ViewPicker({ layout, onChange, onSettings }) {
   const details = useRef(null)
   const summary = useRef(null)
   const [hovered, setHovered] = useState(null)
@@ -54,6 +54,9 @@ export function ViewPicker({ layout, onChange }) {
             )
           })}
         </div>
+        <button className="view-settings-link" type="button" onClick={() => { close(); onSettings() }}>
+          <Icon name="settings" size={16} /> View settings
+        </button>
       </div>
     </details>
   )

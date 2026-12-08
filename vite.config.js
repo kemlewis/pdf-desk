@@ -22,6 +22,8 @@ export default defineConfig({
       await cp('node_modules/pdfjs-dist/LICENSE', `${dir}/PDFJS-LICENSE.txt`)
       await cp('node_modules/pdf-lib/LICENSE.md', `${dir}/PDF-LIB-LICENSE.txt`)
       await cp('node_modules/react/LICENSE', `${dir}/REACT-LICENSE.txt`)
+      await cp('node_modules/@tanstack/react-virtual/LICENSE', `${dir}/TANSTACK-REACT-VIRTUAL-LICENSE.txt`)
+      await cp('node_modules/@tanstack/virtual-core/LICENSE', `${dir}/TANSTACK-VIRTUAL-CORE-LICENSE.txt`)
     },
   }],
 })

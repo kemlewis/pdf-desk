@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { Icon } from './Icon'
 import { pageViewport, renderPage } from './render-page'
 
@@ -182,7 +183,7 @@ export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, o
   )
 }
 
-function PreviewPage({ page, pageNumber, width, height, zoom, active, selected, grid, placing, busy, onSelect, onPlace, onCancel, onZoomReadout, onReady }) {
+function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom, active, selected, grid, placing, busy, onSelect, onPlace, onCancel, onZoomReadout, onReady }) {
   const canvasHost = useRef(null)
   const [complete, setComplete] = useState(null)
   const loaded = usePage(page)
@@ -234,11 +235,11 @@ function PreviewPage({ page, pageNumber, width, height, zoom, active, selected, 
   const placingHere = placing && active && ready
   return (
     <div className={`${grid ? 'grid-page' : 'single-preview'}${active ? ' active' : ''}${selected ? ' marked' : ''}`}
-      aria-busy={!ready && !error}>
+      aria-busy={!ready && !error} style={placeholderHeight && !ready ? { minHeight: placeholderHeight } : undefined}>
       <div ref={canvasHost} className={`page-canvas${placingHere ? ' placing' : ''}${ready ? '' : ' pending'}`}
         role="button"
         aria-label={placingHere ? 'Place text on this page' : grid ? `View page ${pageNumber}` : `Preview of page ${pageNumber}`}
-        aria-current={grid && active ? 'page' : undefined}
+        aria-current={active ? 'page' : undefined}
         aria-hidden={!ready}
         aria-disabled={busy || undefined}
         aria-pressed={placingHere ? undefined : selected}
@@ -265,7 +266,93 @@ function PreviewPage({ page, pageNumber, width, height, zoom, active, selected, 
   )
 }
 
-export function Viewer({ pages, pageIndex, marked, layout, onChoose, ...preview }) {
+function ContinuousPages({ view, bounds, pages, pageIndex, marked, layout, cellWidth, cellHeight, navigation, onVisiblePage, ...preview }) {
+  const { columns, rows } = layout
+  const grid = columns * rows > 1
+  const width = grid ? cellWidth - 12 : bounds.width - 40
+  const height = grid ? cellHeight - 28 : bounds.height - 36
+  let estimate = height
+  if (preview.zoom === 'width') estimate = width * 1.35
+  if (typeof preview.zoom === 'number') estimate = 1056 * preview.zoom / 100
+  const rowHeight = Math.max(grid ? cellHeight : 90, estimate + (grid ? 28 : 0))
+
+  const getItemKey = useCallback((index) => (
+    pages.slice(index * columns, (index + 1) * columns).map((page) => `${page.id}.${page.turns}`).join(',')
+  ), [pages, columns])
+
+  const virtualizer = useVirtualizer({
+    count: Math.ceil(pages.length / columns),
+    getScrollElement: () => view.current,
+    estimateSize: () => rowHeight,
+    getItemKey,
+    overscan: 1,
+    paddingStart: 14,
+    paddingEnd: 14,
+    gap: 12,
+  })
+
+  const scrollToCurrent = useEffectEvent(() => {
+    if (pageIndex >= 0) virtualizer.scrollToIndex(Math.floor(pageIndex / columns), { align: 'auto' })
+  })
+  useLayoutEffect(() => {
+    virtualizer.measure()
+  }, [virtualizer, columns, rows, width, height, preview.zoom])
+  useLayoutEffect(() => {
+    if (bounds.width && bounds.height) scrollToCurrent()
+  }, [pages, columns, rows, navigation, bounds.width, bounds.height, preview.zoom])
+
+  const reportVisiblePage = useEffectEvent(() => {
+    const element = view.current
+    if (!element || preview.busy || preview.placing) return
+    const first = virtualizer.getVirtualItemForOffset(element.scrollTop + 8)
+    const last = virtualizer.getVirtualItemForOffset(element.scrollTop + element.clientHeight - 8)
+    if (!first || !last) return
+    const activeRow = Math.floor(pageIndex / columns)
+    if (activeRow < first.index || activeRow > last.index) {
+      const firstVisible = pages[first.index * columns]
+      if (firstVisible) onVisiblePage(firstVisible.id)
+    }
+  })
+  useEffect(() => {
+    const element = view.current
+    let frame
+    function onScroll() {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(reportVisiblePage)
+    }
+    element.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      element.removeEventListener('scroll', onScroll)
+      cancelAnimationFrame(frame)
+    }
+  }, [view])
+
+  return (
+    <div className="scroll-document" style={{ height: virtualizer.getTotalSize() }}>
+      {virtualizer.getVirtualItems().map((row) => {
+        const start = row.index * columns
+        return (
+          <div key={row.key} data-index={row.index} ref={virtualizer.measureElement}
+            className={grid ? 'scroll-row grid-stage scroll-grid' : 'scroll-row scroll-page'}
+            style={{
+              transform: `translateY(${row.start}px)`,
+              '--columns': columns,
+              '--cell-width': `${cellWidth}px`,
+              '--cell-height': `${cellHeight}px`,
+            }}>
+            {pages.slice(start, start + columns).map((item, index) => (
+              <PreviewPage key={item.id} {...preview} page={item} pageNumber={start + index + 1}
+                active={start + index === pageIndex} selected={marked.has(item.id)} grid={grid}
+                width={width} height={height} placeholderHeight={grid ? undefined : rowHeight} />
+            ))}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+export function Viewer({ pages, pageIndex, marked, layout, scrollMode, navigation, onVisiblePage, onChoose, ...preview }) {
   const view = useRef(null)
   const [bounds, setBounds] = useState({ width: 0, height: 0 })
   const { columns, rows } = layout
@@ -273,6 +360,7 @@ export function Viewer({ pages, pageIndex, marked, layout, onChoose, ...preview 
   const capacity = columns * rows
   const grid = capacity > 1
   const start = Math.floor(Math.max(0, pageIndex) / capacity) * capacity
+  const continuous = scrollMode === 'continuous'
 
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
@@ -281,13 +369,16 @@ export function Viewer({ pages, pageIndex, marked, layout, onChoose, ...preview 
     observer.observe(view.current)
     return () => observer.disconnect()
   }, [])
-  useEffect(() => { view.current.scrollTo(0, 0) }, [start, columns, rows])
+  useLayoutEffect(() => {
+    if (!continuous) view.current.scrollTo(0, 0)
+  }, [continuous, start, columns, rows])
 
   const cellWidth = Math.max(75, (bounds.width - 28 - (columns - 1) * 12) / columns)
   const cellHeight = Math.max(90, (bounds.height - 28 - (rows - 1) * 12) / rows)
 
   return (
-    <section ref={view} className={`viewer${page ? '' : ' empty-viewer'}`} aria-label="Document view">
+    <section ref={view} className={`viewer${page ? '' : ' empty-viewer'}${continuous && page ? ' continuous-view' : ''}`}
+      aria-label="Document view" tabIndex={page ? 0 : undefined}>
       {!page ? (
         <div className="empty-state">
           <div className="empty-art" aria-hidden="true"><Icon name="page" size={35} /></div>
@@ -295,6 +386,9 @@ export function Viewer({ pages, pageIndex, marked, layout, onChoose, ...preview 
           <p>Drop PDF files here to merge or organize their pages.</p>
           <button type="button" className="button primary" disabled={preview.busy} onClick={onChoose}><Icon name="folder" /> Choose PDF files</button>
         </div>
+      ) : continuous ? (
+        <ContinuousPages {...preview} view={view} bounds={bounds} pages={pages} pageIndex={pageIndex} layout={layout}
+          marked={marked} navigation={navigation} onVisiblePage={onVisiblePage} cellWidth={cellWidth} cellHeight={cellHeight} />
       ) : grid ? (
         <div className="grid-stage" style={{ '--columns': columns, '--cell-width': `${cellWidth}px`, '--cell-height': `${cellHeight}px` }}>
           {pages.slice(start, start + capacity).map((item, index) => (

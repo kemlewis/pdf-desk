@@ -12,6 +12,7 @@ const paths = {
   lock: 'M7 10h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2Zm1 0V7a4 4 0 1 1 8 0v3m-4 4v2',
   panel: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm3 0v16',
   grid: 'M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 0h6v6h-6z',
+  settings: 'M4 7h16M4 17h16M8 4v6m8 4v6',
   rotate: 'M20 4v6h-6m5.5 0a8 8 0 1 0 .5 5',
   undo: 'm8 4-5 5 5 5M3 9h11a5 5 0 0 1 0 10h-3',
   redo: 'm16 4 5 5-5 5m5-5H10a5 5 0 0 0 0 10h3',

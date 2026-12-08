@@ -14,6 +14,7 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@tanstack/react-virtual": "3.14.32",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "6.5.438",
     "react": "19.3.1",

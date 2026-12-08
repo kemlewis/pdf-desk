@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { Inspector, MAX_ZOOM, MIN_ZOOM, Viewer } from './Workspace'
 import { ViewPicker } from './ViewPicker'
@@ -9,6 +9,16 @@ import { exportPdf, normalizeRotation, openPdf, supportsText } from './pdf'
 const tools = ['Organize', 'View', 'Annotate']
 const zoomSteps = [25, 50, 75, 100, 125, 150, 200, 300, 400]
 const single = (page) => ({ id: page.id, pages: [page] })
+const scrollPreference = 'pdf-desk-scroll-mode'
+
+function readScrollMode() {
+  try {
+    if (localStorage.getItem(scrollPreference) === 'pagination') return 'pagination'
+  } catch {
+    // Storage may be unavailable, for example in a restricted embed.
+  }
+  return 'continuous'
+}
 
 function Command({ icon, children, onClick, disabled, pressed }) {
   return <button className="command" type="button" onClick={onClick} disabled={disabled} aria-pressed={pressed}><Icon name={icon} />{children}</button>
@@ -22,6 +32,8 @@ export function App() {
   const [tool, setTool] = useState('Organize')
   const [zoom, setZoom] = useState('page')
   const [layout, setLayout] = useState({ columns: 1, rows: 1 })
+  const [scrollMode, setScrollMode] = useState(readScrollMode)
+  const [navigation, setNavigation] = useState(0)
   const [zoomReadout, setZoomReadout] = useState(100)
   const [previewReady, setPreviewReady] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -33,6 +45,7 @@ export function App() {
   const [placingBusy, setPlacingBusy] = useState(false)
   const input = useRef(null)
   const helpDialog = useRef(null)
+  const settingsDialog = useRef(null)
   const textDialog = useRef(null)
   const draft = useRef(null)
   const importMode = useRef('open')
@@ -41,7 +54,7 @@ export function App() {
   const groupNumber = useRef(1)
   const rangeAnchor = useRef(null)
   const operation = useRef(false)
-  const pages = blocks.flatMap((block) => block.pages)
+  const pages = useMemo(() => blocks.flatMap((block) => block.pages), [blocks])
   const pageIndex = pages.findIndex((page) => page.id === activeId)
   const activeBlockIndex = blocks.findIndex((block) => block.pages.some((page) => page.id === activeId))
   const activeBlock = blocks[activeBlockIndex]
@@ -65,7 +78,7 @@ export function App() {
   }, [past, sources, future])
 
   const changeHistory = useCallback((direction) => {
-    if (operation.current || helpDialog.current?.open || textDialog.current?.open) return
+    if (operation.current || helpDialog.current?.open || settingsDialog.current?.open || textDialog.current?.open) return
     const next = stepHistory(history, direction)
     if (next === history) return
     const undoing = direction === 'undo'
@@ -84,7 +97,7 @@ export function App() {
           (event.target.isContentEditable || event.target.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select'))) return
       const key = event.key.toLowerCase()
       if (key !== 'z' && key !== 'y') return
-      if (operation.current || helpDialog.current?.open || textDialog.current?.open) return
+      if (operation.current || helpDialog.current?.open || settingsDialog.current?.open || textDialog.current?.open) return
       const redo = key === 'y' || event.shiftKey
       if (redo ? !future.length : !past.length) return
       event.preventDefault()
@@ -102,11 +115,24 @@ export function App() {
     setStatus({ message, error })
   }
 
+  const showVisiblePage = useCallback((id) => {
+    if (operation.current || settingsDialog.current?.open || textDialog.current?.open) return
+    setHistory((previous) => previous.current.activeId === id
+      ? previous
+      : { ...previous, current: { ...previous.current, activeId: id } })
+  }, [])
+
   function viewPage(id) {
     if (busy) return
     rangeAnchor.current ??= activeId ?? id
     setHistory((previous) => ({ ...previous, current: { ...previous.current, activeId: id } }))
     setPlacing(false)
+  }
+
+  function jumpToPage(id) {
+    if (busy) return
+    viewPage(id)
+    setNavigation((previous) => previous + 1)
   }
 
   function togglePages(ids) {
@@ -134,6 +160,21 @@ export function App() {
       setMarked(new Set([id]))
     }
     viewPage(id)
+  }
+
+  function chooseThumbnail(id, event) {
+    if (busy) return
+    choosePage(id, event)
+    setNavigation((previous) => previous + 1)
+  }
+
+  function changeScrollMode(mode) {
+    setScrollMode(mode)
+    try {
+      localStorage.setItem(scrollPreference, mode)
+    } catch {
+      // The preference still applies for this session.
+    }
   }
 
   function chooser(mode) {
@@ -221,7 +262,7 @@ export function App() {
     if (range) {
       const anchor = pages.findIndex((item) => item.id === (rangeAnchor.current ?? activeId))
       const end = pages.findIndex((item) => item.id === ids.at(-1))
-      choosePage(anchor > end ? ids[0] : ids.at(-1), { shiftKey: true })
+      chooseThumbnail(anchor > end ? ids[0] : ids.at(-1), { shiftKey: true })
       return
     }
     rangeAnchor.current = ids[0]
@@ -424,6 +465,7 @@ export function App() {
               <Command icon="fitPage" pressed={zoom === 'page'} disabled={disabled} onClick={() => setZoom('page')}>Fit page</Command>
               <Command icon="fitWidth" pressed={zoom === 'width'} disabled={disabled} onClick={() => setZoom('width')}>Fit width</Command>
               <Command icon="page" pressed={zoom === 100} disabled={disabled} onClick={() => setZoom(100)}>Actual size</Command>
+              <Command icon="settings" onClick={() => settingsDialog.current.showModal()}>View settings</Command>
             </>
           )}
           {tool === 'Annotate' && <Command icon="text" disabled={disabled || !previewReady} pressed={placing} onClick={startText}>Add text</Command>}
@@ -432,8 +474,9 @@ export function App() {
 
       <div className={`workspace${paneVisible ? '' : ' pane-hidden'}${fileOver ? ' file-over' : ''}`}>
         <Inspector blocks={blocks} activeId={activeId} marked={marked} visible={paneVisible} busy={busy}
-          onChoose={choosePage} onMark={markBlock} onMove={moveBlock} onToggle={() => setPaneVisible(false)} />
+          onChoose={chooseThumbnail} onMark={markBlock} onMove={moveBlock} onToggle={() => setPaneVisible(false)} />
         <Viewer pages={pages} pageIndex={pageIndex} marked={marked} layout={layout} zoom={zoom} placing={placing} busy={busy}
+          scrollMode={scrollMode} navigation={navigation} onVisiblePage={showVisiblePage}
           onChoose={() => chooser('open')} onSelect={choosePage} onPlace={openText} onCancel={() => setPlacing(false)}
           onZoomReadout={setZoomReadout} onReady={setPreviewReady} />
         {fileOver && <div className="drop-overlay"><Icon name="upload" size={28} /> Drop PDFs here</div>}
@@ -445,16 +488,17 @@ export function App() {
             <button className="small-icon" type="button" aria-label={paneVisible ? 'Collapse thumbnails' : 'Show thumbnails'}
               title={paneVisible ? 'Collapse thumbnails' : 'Show thumbnails'} aria-controls="page-pane" aria-expanded={paneVisible}
               onClick={() => setPaneVisible(!paneVisible)}><Icon name="panel" /></button>
-            <ViewPicker layout={layout} onChange={(value) => { setLayout(value); setPlacing(false) }} />
+            <ViewPicker layout={layout} onChange={(value) => { setLayout(value); setPlacing(false) }}
+              onSettings={() => settingsDialog.current.showModal()} />
           </div>
           <span className={`status${status?.error ? ' error' : ''}${viewStatus ? '' : ' idle'}`} role="status">{viewStatus || 'Files stay on this device'}</span>
         </div>
         <div className="viewbar-group" aria-label="Page navigation">
           <button className="small-icon" type="button" aria-label="Previous page" disabled={disabled || pageIndex === 0}
-            onClick={() => viewPage(pages[pageIndex - 1].id)}><Icon name="left" /></button>
+            onClick={() => jumpToPage(pages[pageIndex - 1].id)}><Icon name="left" /></button>
           <span className="page-number" aria-live="polite">{page ? `${pageIndex + 1} / ${pages.length}` : '0 / 0'}</span>
           <button className="small-icon" type="button" aria-label="Next page" disabled={disabled || pageIndex === pages.length - 1}
-            onClick={() => viewPage(pages[pageIndex + 1].id)}><Icon name="right" /></button>
+            onClick={() => jumpToPage(pages[pageIndex + 1].id)}><Icon name="right" /></button>
         </div>
         <div className="viewbar-group zoom" aria-label="Zoom">
           <button className="small-icon" type="button" aria-label="Zoom out" title="Zoom out" disabled={disabled || zoom === MIN_ZOOM}
@@ -474,13 +518,33 @@ export function App() {
         </div>
       </footer>
 
+      <dialog ref={settingsDialog} aria-labelledby="view-settings-heading">
+        <div className="dialog-heading"><h2 id="view-settings-heading">View settings</h2>
+          <button className="small-icon" type="button" aria-label="Close view settings"
+            onClick={() => settingsDialog.current.close()}><Icon name="close" /></button>
+        </div>
+        <fieldset className="view-settings">
+          <legend>Scrolling</legend>
+          <label>
+            <input type="radio" name="scroll-mode" value="continuous" checked={scrollMode === 'continuous'}
+              onChange={() => changeScrollMode('continuous')} />
+            <span><strong>Continuous scrolling</strong><small>Scroll through the whole document as nearby pages load.</small></span>
+          </label>
+          <label>
+            <input type="radio" name="scroll-mode" value="pagination" checked={scrollMode === 'pagination'}
+              onChange={() => changeScrollMode('pagination')} />
+            <span><strong>Pagination</strong><small>Use page navigation to move between pages or grids.</small></span>
+          </label>
+        </fieldset>
+      </dialog>
+
       <dialog ref={helpDialog}>
         <div className="dialog-heading"><h2>Using PDF Desk</h2><button className="small-icon" type="button" aria-label="Close help"
           onClick={() => helpDialog.current.close()}><Icon name="close" /></button></div>
         <ul>
           <li><strong>Merge PDFs</strong> appends files. <strong>Insert PDF</strong> places all its pages after the current page.</li>
           <li>Click a page and then Shift-click another to select the range in either view. Ctrl-click or Command-click toggles one page. Choose <strong>Group</strong> to move the selection as a block.</li>
-          <li>Use <strong>View</strong> at the bottom to choose a page grid, and the zoom menu for Fit page, Fit width, or a fixed percentage.</li>
+          <li>Use <strong>View</strong> at the bottom to choose a page grid or turn on Pagination in View settings. The zoom menu controls fit and magnification.</li>
           <li>Undo or redo up to 100 recent edits from the title bar. Opening a new PDF starts a new editing history.</li>
           <li>Choose <strong>Download PDF</strong> to save the new order with its bookmarks. If you delete a bookmarked page, its bookmark title is kept without the page link.</li>
         </ul>
