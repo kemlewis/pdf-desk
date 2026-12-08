@@ -5,6 +5,8 @@ const supportFiles = new URL(
   window.location.href,
 )
 
+export class EncryptedPdfError extends Error {}
+
 export async function openPdf(file) {
   const { getDocument, GlobalWorkerOptions } = await import('pdfjs-dist')
   GlobalWorkerOptions.workerSrc = workerUrl
@@ -20,6 +22,7 @@ export async function openPdf(file) {
   })
   try {
     const document = await task.promise
+    if (await document.getPermissions() !== null) throw new EncryptedPdfError()
     return { file, document, task }
   } catch (error) {
     await task.destroy()
@@ -52,8 +55,8 @@ export async function exportPdf(pages, importedSources) {
       }
     }
     for (const page of pages) output.addPage(copies.get(page.source).get(page.number))
-    const { copyBookmarks } = await import('./bookmarks.js')
-    await copyBookmarks(output, sources, copies)
+    const { copyDocumentNavigation } = await import('./bookmarks.js')
+    await copyDocumentNavigation(output, sources, copies)
   }
 
   const font = pages.some((page) => page.text.length) ? await output.embedFont(StandardFonts.Helvetica) : null

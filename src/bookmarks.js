@@ -2,19 +2,24 @@ import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFObjectCopier, P
 
 const name = PDFName.of
 
-export async function copyBookmarks(output, documents, copiedPages) {
+function readString(value) {
+  return value instanceof PDFString || value instanceof PDFHexString ? value.decodeText() : null
+}
+
+export async function copyDocumentNavigation(output, documents, copiedPages) {
   const outline = output.context.obj({ Type: 'Outlines' })
   const outlineRef = output.context.register(outline)
   const roots = []
 
   for (const [source, document] of documents) {
     const original = document.catalog.lookup(name('Outlines'))
-    if (!(original instanceof PDFDict)) continue
     const pages = document.getPages()
     const mappedPages = copiedPages.get(source)
     const pageRefs = new Map(pages.map((page, index) => [page.ref, mappedPages?.get(index + 1)?.ref]))
     const copier = PDFObjectCopier.for(document.context, output.context)
     const seen = new Set()
+    const uriDictionary = document.catalog.lookup(name('URI'))
+    const uriBase = uriDictionary instanceof PDFDict ? readString(uriDictionary.lookup(name('Base'))) : null
 
     async function remapDestination(destination) {
       if (destination instanceof PDFDict) destination = destination.lookup(name('D'))
@@ -52,6 +57,16 @@ export async function copyBookmarks(output, documents, copiedPages) {
         if (key !== name('Next') && (!local || key !== name('D'))) result.set(key, copier.copy(value))
       }
       if (destination) result.set(name('D'), destination)
+      if (uriBase && action.lookup(name('S')) === name('URI')) {
+        const uri = readString(action.lookup(name('URI')))
+        if (uri && !/^[a-z][a-z0-9+.-]*:/i.test(uri)) {
+          try {
+            result.set(name('URI'), PDFHexString.fromText(new URL(uri, uriBase).href))
+          } catch {
+            // Keep the original URI if its base is invalid.
+          }
+        }
+      }
       const next = action.lookup(name('Next'))
       if (next) {
         const path = new Set(ancestors).add(action)
@@ -88,7 +103,30 @@ export async function copyBookmarks(output, documents, copiedPages) {
       return siblings
     }
 
-    roots.push(...await readSiblings(original))
+    if (original instanceof PDFDict) {
+      for (const root of await readSiblings(original)) roots.push(root)
+    }
+    if (!mappedPages) continue
+    for (const [number, copiedPage] of mappedPages) {
+      const originalLinks = pages[number - 1].node.lookup(name('Annots'))
+      const copiedLinks = copiedPage.node.lookup(name('Annots'))
+      if (!(originalLinks instanceof PDFArray) || !(copiedLinks instanceof PDFArray)) continue
+      for (let index = 0; index < originalLinks.size(); index++) {
+        const link = originalLinks.lookup(index)
+        const copied = copiedLinks.lookup(index)
+        if (!(link instanceof PDFDict) || !(copied instanceof PDFDict) || link.lookup(name('Subtype')) !== name('Link')) continue
+        if (link.has(name('Dest'))) {
+          const destination = await remapDestination(link.lookup(name('Dest')))
+          if (destination) copied.set(name('Dest'), destination)
+          else copied.delete(name('Dest'))
+        }
+        if (link.has(name('A'))) {
+          const action = await copyAction(link.lookup(name('A')))
+          if (action) copied.set(name('A'), action)
+          else copied.delete(name('A'))
+        }
+      }
+    }
   }
 
   function linkSiblings(parent, parentRef, siblings) {

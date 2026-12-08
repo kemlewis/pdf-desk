@@ -12,6 +12,8 @@ Click a page and Shift-click another to select an inclusive range in the thumbna
 
 Export preserves bookmark trees from the original PDFs, including nested entries and destinations. Bookmarks that point to pages go to those same pages after merging, inserting, or reordering. If you delete a bookmark's destination page, its entry stays in the tree without the page link.
 
+Links on PDF pages also follow their destinations when those pages are moved. Relative website links in bookmarks and on pages retain their source document's base URL.
+
 [Open PDF Desk](https://kemlewis.github.io/pdf-desk/)
 
 ## Privacy

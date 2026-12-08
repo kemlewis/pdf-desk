@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PDFDocument, PDFHexString, PDFName, PDFString } from 'pdf-lib'
-import { copyBookmarks } from '../src/bookmarks.js'
+import { copyDocumentNavigation } from '../src/bookmarks.js'
 
 const name = PDFName.of
 
@@ -52,7 +52,7 @@ test('merging maps same-named destinations independently and retains nested book
   output.addPage(fromSecond)
   output.addPage(fromFirst)
 
-  await copyBookmarks(
+  await copyDocumentNavigation(
     output,
     new Map([[first.source, first.document], [second.source, second.document]]),
     new Map([[first.source, new Map([[1, fromFirst]])], [second.source, new Map([[1, fromSecond]])]]),
@@ -71,4 +71,40 @@ test('merging maps same-named destinations independently and retains nested book
   assert.equal(firstHeading.lookup(name('Count')).asNumber(), -1)
   assert.equal(child.lookup(name('Title')).decodeText(), 'Removed page')
   assert.equal(child.has(name('Dest')), false)
+})
+
+test('reordering repairs page links and keeps the URL base from each source', async () => {
+  const document = await PDFDocument.create()
+  const containing = document.addPage()
+  const deleted = document.addPage()
+  const target = document.addPage()
+  const { context } = document
+  document.catalog.set(name('URI'), context.obj({ Base: PDFString.of('https://example.com/docs/') }))
+  const addLink = (entries) => {
+    const link = context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [4, 4, 20, 20], ...entries })
+    containing.node.addAnnot(context.register(link))
+  }
+  addLink({ Dest: [target.ref, name('FitH'), 200] })
+  addLink({ Dest: [deleted.ref, name('Fit')] })
+  addLink({ A: { S: 'GoTo', D: PDFString.of('named-page') } })
+  addLink({ A: { S: 'URI', URI: PDFString.of('../attachment.html') } })
+  const source = {
+    document: { getDestination: async () => [2, { name: 'Fit' }] },
+  }
+  const output = await PDFDocument.create()
+  const [targetCopy, containingCopy] = await output.copyPages(document, [2, 0])
+  output.addPage(targetCopy)
+  output.addPage(containingCopy)
+  await copyDocumentNavigation(output, new Map([[source, document]]), new Map([[source, new Map([
+    [1, containingCopy], [3, targetCopy],
+  ])]]))
+
+  const saved = await PDFDocument.load(await output.save())
+  const [targetPage, linkedPage] = saved.getPages()
+  const links = linkedPage.node.Annots()
+  assert.equal(links.lookup(0).lookup(name('Dest')).get(0), targetPage.ref)
+  assert.equal(links.lookup(0).lookup(name('Dest')).get(2).asNumber(), 200)
+  assert.equal(links.lookup(1).has(name('Dest')), false)
+  assert.equal(links.lookup(2).lookup(name('A')).lookup(name('D')).get(0), targetPage.ref)
+  assert.equal(links.lookup(3).lookup(name('A')).lookup(name('URI')).decodeText(), 'https://example.com/attachment.html')
 })

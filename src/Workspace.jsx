@@ -2,6 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useSta
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Icon } from './Icon'
 import { pageViewport, renderPage } from './render-page'
+import { firstVisibleRow } from './visible-row'
 
 export const ACTUAL_SIZE = 96 / 72
 export const MIN_ZOOM = 25
@@ -304,12 +305,11 @@ function ContinuousPages({ view, bounds, pages, pageIndex, marked, layout, cellW
   const reportVisiblePage = useEffectEvent(() => {
     const element = view.current
     if (!element || preview.busy || preview.placing) return
-    const first = virtualizer.getVirtualItemForOffset(element.scrollTop + 8)
-    const last = virtualizer.getVirtualItemForOffset(element.scrollTop + element.clientHeight - 8)
-    if (!first || !last) return
-    const activeRow = Math.floor(pageIndex / columns)
-    if (activeRow < first.index || activeRow > last.index) {
-      const firstVisible = pages[first.index * columns]
+    const nextRow = firstVisibleRow(
+      virtualizer.getVirtualItems(), Math.floor(pageIndex / columns), element.scrollTop, element.clientHeight,
+    )
+    if (nextRow !== undefined) {
+      const firstVisible = pages[nextRow * columns]
       if (firstVisible) onVisiblePage(firstVisible.id)
     }
   })

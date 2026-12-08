@@ -4,7 +4,7 @@ import { Inspector, MAX_ZOOM, MIN_ZOOM, Viewer } from './Workspace'
 import { ViewPicker } from './ViewPicker'
 import { createHistory, recordEdit, stepHistory } from './history'
 import { groupSelectedPages, pageRange } from './selection'
-import { exportPdf, normalizeRotation, openPdf, supportsText } from './pdf'
+import { EncryptedPdfError, exportPdf, normalizeRotation, openPdf, supportsText } from './pdf'
 
 const tools = ['Organize', 'View', 'Annotate']
 const zoomSteps = [25, 50, 75, 100, 125, 150, 200, 300, 400]
@@ -219,7 +219,9 @@ export function App() {
             importedPages.push({ id: nextId.current++, source, number, turns: 0, text: [] })
           }
         } catch (error) {
-          failures.push(error.name === 'PasswordException' ? `${file.name} is password-protected.` : `${file.name} could not be opened as a PDF.`)
+          if (error instanceof EncryptedPdfError) failures.push(`${file.name} is encrypted.`)
+          else if (error.name === 'PasswordException') failures.push(`${file.name} is password-protected.`)
+          else failures.push(`${file.name} could not be opened as a PDF.`)
         }
       }
       if (importedPages.length) {
