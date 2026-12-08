@@ -1,6 +1,7 @@
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { signatureOrigin, textLineSpacing } from './annotations'
-import { fontName, inkColor, paintText, setTextFont } from './text-layout'
+import { fontName, inkColor } from './text-layout'
+import { MissingTextGlyphError } from './unicode-fonts'
 
 const supportFiles = new URL(
   import.meta.env.DEV ? './node_modules/pdfjs-dist/' : './pdfjs/',
@@ -84,6 +85,7 @@ export async function exportPdf(pages, importedSources, { signing = false } = {}
   const formattedText = pages.some((page) => page.text.some((text) => text.boxWidth))
   const textBoxLayout = formattedText ? (await import('./text-fonts')).textBoxLayout : null
   const textContext = formattedText ? document.createElement('canvas').getContext('2d') : null
+  const embeddedFallbacks = new Map()
   const addPageComments = pages.some((page) => page.comments?.length) ? (await import('./comments.js')).addPageComments : null
   const signatureImages = new Map()
   for (const page of pages) {
@@ -104,7 +106,7 @@ export async function exportPdf(pages, importedSources, { signing = false } = {}
         outputPage.drawText(value, options)
         continue
       }
-      const { runs, height, raster, measure } = textBoxLayout(annotation, textContext)
+      const { runs, height } = await textBoxLayout(annotation, textContext)
       const radians = angle * Math.PI / 180
       const sin = Math.sin(radians)
       const cos = Math.cos(radians)
@@ -116,30 +118,16 @@ export async function exportPdf(pages, importedSources, { signing = false } = {}
           borderWidth: annotation.border ? annotation.borderWidth : 0,
           borderColor: annotation.border ? rgb(...inkColor(annotation.border)) : undefined })
       }
-      if (raster) {
-        // Use the browser's font fallback for glyphs outside the standard PDF font encoding.
-        const padding = Math.ceil(size * .5)
-        const width = Math.max(...runs.map((run) => run.x + measure(run.value))) + padding * 2
-        const bottom = runs.at(-1).y + padding
-        const imageHeight = bottom + size + padding
-        const density = Math.min(3, 8192 / Math.max(width, imageHeight), Math.sqrt(12_000_000 / (width * imageHeight)))
-        const canvas = document.createElement('canvas')
-        canvas.width = Math.max(1, Math.ceil(width * density))
-        canvas.height = Math.max(1, Math.ceil(imageHeight * density))
-        const context = canvas.getContext('2d')
-        context.setTransform(canvas.width / width, 0, 0, canvas.height / imageHeight, 0, 0)
-        context.translate(padding, size + padding)
-        setTextFont(context, annotation)
-        paintText(context, annotation, runs)
-        const image = await output.embedPng(canvas.toDataURL('image/png'))
-        outputPage.drawImage(image, { x: x - padding * cos + bottom * sin, y: y - padding * sin - bottom * cos,
-          width, height: imageHeight, rotate: options.rotate })
-        continue
-      }
       for (const run of runs) {
         if (!run.value) continue
+        if (run.font === null) throw new MissingTextGlyphError(run.value)
+        if (run.font && !embeddedFallbacks.has(run.font.name)) {
+          output.registerFontkit(run.font.fontkit)
+          embeddedFallbacks.set(run.font.name, await output.embedFont(run.font.buffer, { subset: true }))
+        }
         outputPage.drawText(run.value, { ...options, x: x + run.x * cos + run.y * sin,
-          y: y + run.x * sin - run.y * cos, color: rgb(...inkColor(color)) })
+          y: y + run.x * sin - run.y * cos, font: run.font ? embeddedFallbacks.get(run.font.name) : font,
+          color: rgb(...inkColor(color)) })
       }
     }
     for (const signature of page.signatures ?? []) {

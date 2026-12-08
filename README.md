@@ -60,9 +60,11 @@ See [GitHub's custom Pages workflow guide](https://docs.github.com/en/pages/gett
 ## Editing limits
 
 - This editor works with unencrypted PDFs.
-- Added text uses built-in Helvetica, Times, or Courier where possible. If the PDF font cannot encode a text box, the browser renders its text as an image for PDF export. The text stays editable in the workspace.
+- Added text uses built-in Helvetica, Times, or Courier where possible. PDF Desk embeds subsets of Noto Sans, Noto Sans JP, and Noto Emoji for supported fallback characters, using regular-weight outlines and monochrome emoji. The fonts are served with the app and loaded only when needed. Text stays selectable and searchable in the export. A character beyond the bundled font coverage produces a message with its Unicode code point.
 - Page reordering, merging, and deletion copy the remaining pages into a new PDF. Interactive forms may be affected. Edits can invalidate signatures.
 
 ## License
 
 The project code is [MIT licensed](LICENSE). It uses [React](https://github.com/facebook/react) (MIT) for the interface, [PDF.js](https://github.com/mozilla/pdf.js) (Apache-2.0) for rendering, and [pdf-lib](https://github.com/Hopding/pdf-lib) (MIT) for editing. The production build includes their license notices.
+
+The bundled Noto fonts use the SIL Open Font License 1.1. [Sources and font notices](public/fonts/SOURCES.txt)

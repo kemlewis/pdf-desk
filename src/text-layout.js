@@ -18,7 +18,7 @@ export function textDraft(annotation) {
   }
 }
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+export const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
 export function layoutText(annotation, measure) {
   const { value, size, boxWidth, boxHeight, lineSpacing, align, vertical } = annotation
@@ -69,12 +69,19 @@ export function textBoxInset(annotation) {
   return annotation.border ? 3 + (Number(annotation.borderWidth) || 1) / 2 : annotation.fill ? 3 : 0
 }
 
-export function setTextFont(context, annotation, scale = 1) {
+export function setTextFont(context, annotation, scale = 1, fallback) {
+  if (fallback) {
+    context.font = `${annotation.size * scale}px "PDFDesk${fallback}"`
+    return
+  }
   const family = textFonts[annotation.family] ?? textFonts.Helvetica
   context.font = `${annotation.italic ? 'italic ' : ''}${annotation.bold ? 'bold ' : ''}${annotation.size * scale}px ${family.css}`
 }
 
 export function paintText(context, annotation, runs, scale = 1) {
   context.fillStyle = annotation.color
-  for (const { x, y, value } of runs) context.fillText(value, x * scale, y * scale)
+  for (const { x, y, value, fallback } of runs) {
+    setTextFont(context, annotation, scale, fallback)
+    context.fillText(value, x * scale, y * scale)
+  }
 }

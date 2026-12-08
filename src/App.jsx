@@ -13,6 +13,7 @@ import { createHistory, recordEdit, stepHistory } from './history'
 import { groupSelectedPages, movePageBetweenBlocks, pageRange } from './selection'
 import { decodeRecovery, encodeRecovery, openRecoveryStore, readRecoveryPreference, writeRecoveryPreference } from './recovery'
 import { EncryptedPdfError, ExistingSignatureError, exportPdf, normalizeRotation, openPdf } from './pdf'
+import { MissingTextGlyphError } from './unicode-fonts'
 import { signPdf, SigningCertificateError } from './sign-pdf'
 
 const tools = ['Organize', 'View', 'Annotate']
@@ -540,7 +541,7 @@ export function App() {
       announce('PDF export started.')
     } catch (error) {
       console.error(error)
-      announce('The PDF could not be saved.', true)
+      announce(error instanceof MissingTextGlyphError ? error.message : 'The PDF could not be saved.', true)
     } finally {
       endOperation()
     }
@@ -556,7 +557,7 @@ export function App() {
       announce('Signed PDF export started.')
       return null
     } catch (error) {
-      if (error instanceof SigningCertificateError || error instanceof ExistingSignatureError) return error.message
+      if (error instanceof SigningCertificateError || error instanceof ExistingSignatureError || error instanceof MissingTextGlyphError) return error.message
       return 'The PDF could not be signed. Check that your certificate and its private key are supported.'
     } finally {
       endOperation()

@@ -48,35 +48,38 @@ export function renderPage(pdfPage, page, viewport, maxPixels = 8_000_000, editi
       context.restore()
       regions.push({ x, y, angle, ...region })
     }
-    page.text.forEach((annotation, index) => draw(annotation, () => {
-      const size = annotation.size * points
-      if (annotation.boxWidth) {
-        const { runs, height } = textBoxLayout(annotation, context, points)
-        const boxHeight = Math.max(annotation.boxHeight, height) * points
-        const boxWidth = annotation.boxWidth * points
-        if (index !== editingText) {
-          if (annotation.fill) {
-            context.fillStyle = annotation.fill
-            context.fillRect(0, -size * .85, boxWidth, boxHeight)
+    for (const [index, annotation] of page.text.entries()) {
+      const box = annotation.boxWidth ? await textBoxLayout(annotation, context, points) : null
+      draw(annotation, () => {
+        const size = annotation.size * points
+        if (box) {
+          const { runs, height } = box
+          const boxHeight = Math.max(annotation.boxHeight, height) * points
+          const boxWidth = annotation.boxWidth * points
+          if (index !== editingText) {
+            if (annotation.fill) {
+              context.fillStyle = annotation.fill
+              context.fillRect(0, -size * .85, boxWidth, boxHeight)
+            }
+            if (annotation.border) {
+              context.strokeStyle = annotation.border
+              context.lineWidth = annotation.borderWidth * points
+              context.strokeRect(0, -size * .85, boxWidth, boxHeight)
+            }
+            paintText(context, annotation, runs, points)
           }
-          if (annotation.border) {
-            context.strokeStyle = annotation.border
-            context.lineWidth = annotation.borderWidth * points
-            context.strokeRect(0, -size * .85, boxWidth, boxHeight)
-          }
-          paintText(context, annotation, runs, points)
+          return { kind: 'text', index, width: boxWidth, height: boxHeight, baseline: size * .85 }
         }
-        return { kind: 'text', index, width: boxWidth, height: boxHeight, baseline: size * .85 }
-      }
-      context.fillStyle = '#000'
-      context.font = `${size}px Arial, sans-serif`
-      const lines = annotation.value.split('\n')
-      if (index !== editingText) {
-        lines.forEach((line, row) => context.fillText(line, 0, row * size * textLineSpacing))
-      }
-      return { kind: 'text', index, width: Math.max(...lines.map((line) => context.measureText(line).width)),
-        height: size * (1.25 + (lines.length - 1) * textLineSpacing), baseline: size * .85 }
-    }))
+        context.fillStyle = '#000'
+        context.font = `${size}px Arial, sans-serif`
+        const lines = annotation.value.split('\n')
+        if (index !== editingText) {
+          lines.forEach((line, row) => context.fillText(line, 0, row * size * textLineSpacing))
+        }
+        return { kind: 'text', index, width: Math.max(...lines.map((line) => context.measureText(line).width)),
+          height: size * (1.25 + (lines.length - 1) * textLineSpacing), baseline: size * .85 }
+      })
+    }
     for (const [index, signature] of (overlaySignatures ? [] : page.signatures ?? []).entries()) {
       const image = await loadSignature(signature)
       draw(signature, () => {
