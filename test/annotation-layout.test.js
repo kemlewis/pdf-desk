@@ -24,3 +24,11 @@ test('justified text spreads wrapped lines and applies vertical alignment and sp
     height: 25, fits: true,
   })
 })
+
+test('wrapping keeps combining characters and joined emoji together', () => {
+  const value = 'e\u0301👩‍💻Z'
+  const units = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  const annotation = { value, size: 10, boxWidth: 10, boxHeight: 40, lineSpacing: 1.2 }
+  assert.deepEqual(layoutText(annotation, (text) => [...units.segment(text)].length * 10).runs.map((run) => run.value),
+    ['e\u0301', '👩‍💻', 'Z'])
+})

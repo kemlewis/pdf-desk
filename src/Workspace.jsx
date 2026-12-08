@@ -204,7 +204,7 @@ export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, o
 function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom, active, selected, grid, placing, busy,
   onSelect, onPlace, onCancel, onZoomReadout, onReady, showAnnotations, onEditAnnotation,
   annotationEditor, onSaveAnnotation, onCloseAnnotation, onMoveAnnotation, onDeleteAnnotation,
-  selectedSignature, onSelectSignature, onChangeSignature, onDeleteSignature, onDeselectSignature }) {
+  onChangeText, onSaveText, selectedSignature, onSelectSignature, onChangeSignature, onDeleteSignature, onDeselectSignature }) {
   const canvasHost = useRef(null)
   const [complete, setComplete] = useState(null)
   const { id, text, turns } = page
@@ -266,14 +266,17 @@ function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom,
       top = Math.max(half, Math.min(top, viewport.height - half))
     }
     const [x, y] = viewport.convertToPdfPoint(left, top)
-    onPlace({ id: page.id, x, y, angle: viewport.rotation })
+    const dimensions = placing === 'text' ? {
+      boxWidth: Math.max(24, Math.min(240, Math.floor((viewport.width - left) / viewport.scale / pdfPage.userUnit))),
+      boxHeight: Math.max(18, Math.min(78, Math.floor((viewport.height - top) / viewport.scale / pdfPage.userUnit + 18 * .85))),
+    } : {}
+    onPlace({ id: page.id, x, y, angle: viewport.rotation, ...dimensions })
   }
 
   const placingHere = placing && ready && (active || placing === 'comment')
   const placementLabel = placing === 'comment' ? 'Place comment on this page'
     : placing === 'text' ? 'Place text on this page'
     : placing?.moving ? 'Move annotation on this page' : 'Place signature on this page'
-  const Editor = editing?.kind === 'comment' ? CommentEditor : TextEditor
   const viewport = complete?.id === page.id ? complete.viewport : null
   const pins = page.comments ?? []
   const newComment = editing?.kind === 'comment' && editing.index === undefined ? editing : null
@@ -339,8 +342,10 @@ function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom,
               else onEditAnnotation(page, 'comment', index)
             }}><Icon name="comment" size={15} /></button>
         })}
-        {editing && viewport && <Editor key={`${editing.kind}-${editing.index ?? 'new'}`} annotation={editing}
-          viewport={viewport} points={points}
+        {editing?.kind === 'text' && viewport && <TextEditor key={editing.index ?? 'new'} annotation={editing}
+          viewport={viewport} points={points} onChange={onChangeText} onSave={onSaveText} onClose={onCloseAnnotation} />}
+        {editing?.kind === 'comment' && viewport && <CommentEditor key={editing.index ?? 'new'} annotation={editing}
+          viewport={viewport}
           onSave={onSaveAnnotation} onClose={onCloseAnnotation} onMove={onMoveAnnotation} onDelete={onDeleteAnnotation} />}
       </div>
       {grid && <span aria-hidden="true" className="grid-page-number">{pageNumber}</span>}

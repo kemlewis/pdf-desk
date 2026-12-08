@@ -1,6 +1,6 @@
 import { normalizeRotation } from './pdf'
 import { sizeForSignature, textLineSpacing } from './annotations'
-import { layoutText, textFonts } from './text-layout'
+import { paintText } from './text-layout'
 
 const signatureImages = new WeakMap()
 
@@ -37,7 +37,7 @@ export function renderPage(pdfPage, page, viewport, maxPixels = 8_000_000, editi
     context.setTransform(...transform)
     const regions = []
     const points = viewport.scale * pdfPage.userUnit
-    const textMeasure = page.text.some((text) => text.boxWidth) ? (await import('./text-fonts')).textMeasure : null
+    const textBoxLayout = page.text.some((text) => text.boxWidth) ? (await import('./text-fonts')).textBoxLayout : null
     function draw(annotation, paint) {
       const [x, y] = viewport.convertToViewportPoint(annotation.x, annotation.y)
       const angle = viewport.rotation - annotation.angle
@@ -51,14 +51,22 @@ export function renderPage(pdfPage, page, viewport, maxPixels = 8_000_000, editi
     page.text.forEach((annotation, index) => draw(annotation, () => {
       const size = annotation.size * points
       if (annotation.boxWidth) {
-        const { runs } = layoutText(annotation, textMeasure(annotation))
-        context.fillStyle = annotation.color
-        context.font = `${annotation.italic ? 'italic ' : ''}${annotation.bold ? 'bold ' : ''}${size}px ${textFonts[annotation.family].css}`
+        const { runs, height } = textBoxLayout(annotation, context, points)
+        const boxHeight = Math.max(annotation.boxHeight, height) * points
+        const boxWidth = annotation.boxWidth * points
         if (index !== editingText) {
-          runs.forEach(({ x, y, value }) => context.fillText(value, x * points, y * points))
+          if (annotation.fill) {
+            context.fillStyle = annotation.fill
+            context.fillRect(0, -size * .85, boxWidth, boxHeight)
+          }
+          if (annotation.border) {
+            context.strokeStyle = annotation.border
+            context.lineWidth = annotation.borderWidth * points
+            context.strokeRect(0, -size * .85, boxWidth, boxHeight)
+          }
+          paintText(context, annotation, runs, points)
         }
-        return { kind: 'text', index, width: annotation.boxWidth * points,
-          height: annotation.boxHeight * points, baseline: size * .85 }
+        return { kind: 'text', index, width: boxWidth, height: boxHeight, baseline: size * .85 }
       }
       context.fillStyle = '#000'
       context.font = `${size}px Arial, sans-serif`

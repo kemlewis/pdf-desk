@@ -6,7 +6,7 @@ The document viewer scrolls continuously and renders nearby pages as needed. Tur
 
 ### Add text and signatures
 
-Choose **Annotate → Add text**, click the page, and type directly into the text box. Use the formatting controls for font, size, bold, italic, color, horizontal and vertical alignment, line spacing, and box dimensions. Choose **Save text** or press Ctrl+Enter (Command+Enter on Mac). Click existing text to edit it on the page.
+Choose **Annotate → Add text**, click the page, and type directly into the text box. The top toolbar controls font, size, bold, italic, text color, alignment, spacing, dimensions, fill, and border. Click away or choose **Save text** to keep your edits. Click existing text to edit it on the page.
 
 Type or draw a visible signature, or choose a PNG, JPEG, or WebP image. After placement, select it to drag it, nudge it with the arrow keys, or resize it by dragging an edge or corner. Hold Shift during resizing to keep its proportions. Delete it from the ribbon or with Delete or Backspace. Check **Save for reuse on this device** to add it to the saved-signature menu beside **Add signature**. The menu previews the saved signatures and lets you place, edit, or remove them. **Export** creates the PDF in your browser and embeds visible signatures as images.
 
@@ -60,7 +60,7 @@ See [GitHub's custom Pages workflow guide](https://docs.github.com/en/pages/gett
 ## Editing limits
 
 - This editor works with unencrypted PDFs.
-- Added text uses built-in Helvetica, Times, or Courier and their supported character set.
+- Added text uses built-in Helvetica, Times, or Courier where possible. If the PDF font cannot encode a text box, the browser renders its text as an image for PDF export. The text stays editable in the workspace.
 - Page reordering, merging, and deletion copy the remaining pages into a new PDF. Interactive forms may be affected. Edits can invalidate signatures.
 
 ## License

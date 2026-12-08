@@ -4,6 +4,8 @@ import { Inspector, MAX_ZOOM, MIN_ZOOM, Viewer } from './Workspace'
 import { ViewPicker } from './ViewPicker'
 import { SignatureDialog } from './SignatureDialog'
 import { SignatureMenu } from './SignatureMenu'
+import { TextToolbar } from './TextToolbar'
+import { textDraft } from './text-layout'
 import { readSignatures, removeSignature, writeSignature } from './signature-library'
 import { CertificateDialog } from './CertificateDialog'
 import { VerificationDialog } from './VerificationDialog'
@@ -269,6 +271,7 @@ export function App() {
 
   function viewPage(id) {
     if (busy) return
+    if (point?.kind === 'text') finishText()
     rangeAnchor.current ??= activeId ?? id
     setHistory((previous) => ({ ...previous, current: { ...previous.current, activeId: id } }))
     setPlacing(false)
@@ -562,7 +565,8 @@ export function App() {
 
   function startAnnotation(kind) {
     const enabling = placing !== kind
-    setPoint(null)
+    if (point?.kind === 'text') finishText()
+    else setPoint(null)
     setSelectedSignature(null)
     setPlacing(enabling ? kind : false)
     if (enabling) announce(`Click the page to place ${kind === 'text' ? 'text' : 'a comment'}, or press Enter to use the upper left.`)
@@ -572,7 +576,7 @@ export function App() {
     viewPage(item.id)
     const annotation = item[annotationFields[kind]][index]
     setTool('Annotate')
-    setPoint({ ...annotation, id: item.id, index, kind })
+    setPoint({ ...annotation, id: item.id, index, kind, draft: kind === 'text' ? textDraft(annotation) : undefined })
   }
 
   function changeAnnotation(id, kind, index, label, changes) {
@@ -598,7 +602,7 @@ export function App() {
   function placeAnnotation(position) {
     if (placing === 'text' || placing === 'comment') {
       viewPage(position.id)
-      setPoint({ ...position, kind: placing })
+      setPoint({ ...position, kind: placing, draft: placing === 'text' ? textDraft(position) : undefined })
       return
     }
     if (!placing || (placing.moving && placing.id !== position.id)) return
@@ -677,6 +681,24 @@ export function App() {
     setPoint(null)
   }
 
+  function changeTextDraft(key, value) {
+    setPoint((current) => current?.kind === 'text'
+      ? { ...current, draft: { ...current.draft, [key]: value } } : current)
+  }
+
+  function finishText() {
+    const { draft, index } = point
+    const value = draft.value.trim().replace(/\r\n?/g, '\n').replace(/\t/g, '    ')
+    if (index === undefined && !value && !draft.fill && !draft.border) {
+      setPoint(null)
+      return
+    }
+    const number = (key, min, max, fallback) => Math.max(min, Math.min(max, Number(draft[key]) || fallback))
+    saveAnnotation({ ...draft, value, size: number('size', 6, 96, 18),
+      lineSpacing: number('lineSpacing', 1, 3, 1.2), boxWidth: number('boxWidth', 24, 14400, 240),
+      boxHeight: number('boxHeight', 18, 14400, 78), borderWidth: number('borderWidth', .25, 12, 1) })
+  }
+
   function stepZoom(direction) {
     const current = typeof zoom === 'number' ? zoom : zoomReadout
     const presets = direction > 0 ? zoomSteps : [...zoomSteps].reverse()
@@ -685,6 +707,9 @@ export function App() {
 
   return (
     <main className="app"
+      onPointerDownCapture={(event) => {
+        if (point?.kind === 'text' && !event.target.closest?.('.inline-text-editor, .text-format-toolbar')) finishText()
+      }}
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes('Files') || signatureDialog.current?.open || certificateDialog.current?.open || verificationDialog.current?.open) return
         event.preventDefault()
@@ -709,7 +734,9 @@ export function App() {
         <nav aria-label="Tool groups" className="tool-tabs">
           {tools.map((item) => (
             <button key={item} type="button" aria-pressed={item === tool} onClick={() => {
-              setTool(item); setPlacing(false); setPoint(null); setSelectedSignature(null)
+              if (point?.kind === 'text') finishText()
+              else setPoint(null)
+              setTool(item); setPlacing(false); setSelectedSignature(null)
             }}>{item}</button>
           ))}
         </nav>
@@ -729,6 +756,10 @@ export function App() {
 
       <div className="ribbon">
         <div className="commands" aria-label={`${tool} tools`}>
+          {point?.kind === 'text' ? <TextToolbar draft={point.draft} editing={point.index !== undefined}
+            onChange={changeTextDraft} onSave={finishText} onCancel={() => setPoint(null)}
+            onMove={() => { finishText(); moveAnnotation(point.id, 'text', point.index) }}
+            onDelete={() => { deleteAnnotation(point.id, 'text', point.index); setPoint(null) }} /> : <>
           <Command icon="folder" onClick={() => chooser('open')} disabled={busy}>Open PDF</Command>
           <span className="separator" aria-hidden="true" />
           {tool === 'Organize' && (
@@ -779,6 +810,7 @@ export function App() {
             <Command icon="lock" disabled={disabled || !!point} onClick={() => { setPlacing(false); certificateDialog.current.showModal() }}>Sign and export</Command>
             <Command icon="check" disabled={disabled || !!point} onClick={() => { setPlacing(false); setVerifyFile(page.source.file) }}>Verify signatures</Command>
           </>}
+          </>}
         </div>
       </div>
 
@@ -790,6 +822,7 @@ export function App() {
           scrollMode={scrollMode} wheelThreshold={sensitivities[sensitivity]} navigation={navigation}
           onVisiblePage={showVisiblePage} onPageTurn={turnPage} showAnnotations={tool === 'Annotate'} onEditAnnotation={editAnnotation}
           annotationEditor={point} onSaveAnnotation={saveAnnotation} onCloseAnnotation={() => setPoint(null)}
+          onChangeText={changeTextDraft} onSaveText={finishText}
           selectedSignature={selectedSignature} onSelectSignature={selectPlacedSignature}
           onChangeSignature={(id, index, changes) => changeAnnotation(id, 'signature', index,
             changes.width === undefined ? 'signature move' : 'signature resize', changes)}
