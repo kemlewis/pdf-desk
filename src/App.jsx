@@ -38,6 +38,9 @@ function readScrollMode() {
   return 'continuous'
 }
 
+const annotationFields = { text: 'text', signature: 'signatures', comment: 'comments' }
+const annotationLabels = { text: 'Text', signature: 'Signature', comment: 'Comment' }
+
 function Command({ icon, children, onClick, disabled, pressed }) {
   return <button className="command" type="button" onClick={onClick} disabled={disabled} aria-pressed={pressed}><Icon name={icon} />{children}</button>
 }
@@ -544,26 +547,25 @@ export function App() {
     }
   }
 
-  function startText() {
-    const enabling = placing !== 'text'
+  function startAnnotation(kind) {
+    const enabling = placing !== kind
     setPoint(null)
-    setPlacing(enabling ? 'text' : false)
-    if (enabling) announce('Click the page to place text, or press Enter to use the upper left.')
-  }
-
-  function openText(position) {
-    setPlacing(false)
-    setPoint(position)
+    setPlacing(enabling ? kind : false)
+    if (enabling) announce(`Click the page to place ${kind === 'text' ? 'text' : 'a comment'}, or press Enter to use the upper left.`)
   }
 
   function editAnnotation(item, kind, index) {
     viewPage(item.id)
-    if (kind === 'text') openText({ ...item.text[index], id: item.id, index })
-    else setSignatureEdit({ id: item.id, index, annotation: item.signatures[index] })
+    const annotation = item[annotationFields[kind]][index]
+    if (kind === 'signature') setSignatureEdit({ id: item.id, index, annotation })
+    else {
+      setTool('Annotate')
+      setPoint({ ...annotation, id: item.id, index, kind })
+    }
   }
 
   function changeAnnotation(id, kind, index, label, changes) {
-    const field = kind === 'text' ? 'text' : 'signatures'
+    const field = annotationFields[kind]
     editPage(id, label, (item) => {
       const annotations = item[field] ?? []
       return { ...item, [field]: index === undefined ? [...annotations, changes]
@@ -579,18 +581,20 @@ export function App() {
 
   function deleteAnnotation(id, kind, index) {
     changeAnnotation(id, kind, index, `${kind} deletion`, null)
-    announce(kind === 'text' ? 'Text deleted.' : 'Signature deleted.')
+    announce(`${annotationLabels[kind]} deleted.`)
   }
 
   function placeAnnotation(position) {
-    if (placing === 'text') {
-      openText(position)
+    if (placing === 'text' || placing === 'comment') {
+      viewPage(position.id)
+      setPoint({ ...position, kind: placing })
       return
     }
     if (!placing || (placing.moving && placing.id !== position.id)) return
     const { id, x, y, angle } = position
     if (placing.moving) {
-      changeAnnotation(id, placing.kind, placing.index, `${placing.kind} move`, { x, y })
+      const changes = placing.kind === 'comment' ? { x, y, modified: Date.now() } : { x, y }
+      changeAnnotation(id, placing.kind, placing.index, `${placing.kind} move`, changes)
       announce('Annotation moved.')
     } else {
       changeAnnotation(id, 'signature', undefined, 'signature placement', { ...placing.signature, x, y, angle })
@@ -609,11 +613,13 @@ export function App() {
     }
   }
 
-  function saveText({ value, size }) {
-    const { id, index, x, y, angle } = point
+  function saveAnnotation({ value, size }) {
+    const { id, index, kind, x, y, angle } = point
     if (point.value !== value || point.size !== size) {
-      changeAnnotation(id, 'text', index, index === undefined ? 'text placement' : 'text edit', { x, y, angle, size, value })
-      announce(index === undefined ? 'Text added.' : 'Text updated.')
+      const changes = kind === 'text' ? { x, y, angle, size, value }
+        : { x, y, value, uuid: point.uuid ?? crypto.randomUUID(), modified: Date.now() }
+      changeAnnotation(id, kind, index, `${kind} ${index === undefined ? 'placement' : 'edit'}`, changes)
+      announce(`${annotationLabels[kind]} ${index === undefined ? 'added' : 'updated'}.`)
     }
     setPoint(null)
   }
@@ -703,7 +709,9 @@ export function App() {
             </>
           )}
           {tool === 'Annotate' && <>
-            <Command icon="text" disabled={disabled || !previewReady} pressed={placing === 'text'} onClick={startText}>Add text</Command>
+            <Command icon="text" disabled={disabled || !previewReady} pressed={placing === 'text'} onClick={() => startAnnotation('text')}>Add text</Command>
+            <Command icon="comment" disabled={disabled || !previewReady} pressed={placing === 'comment'}
+              onClick={() => startAnnotation('comment')}>Add comment</Command>
             <Command icon="signature" disabled={disabled || !previewReady || !!point} onClick={() => { setPlacing(false); setSignatureEdit({}) }}>Add signature</Command>
             <Command icon="lock" disabled={disabled || !!point} onClick={() => { setPlacing(false); certificateDialog.current.showModal() }}>Sign and export</Command>
             <Command icon="check" disabled={disabled || !!point} onClick={() => { setPlacing(false); setVerifyFile(page.source.file) }}>Verify signatures</Command>
@@ -718,9 +726,9 @@ export function App() {
         <Viewer pages={pages} pageIndex={pageIndex} marked={marked} layout={layout} zoom={zoom} placing={placing} busy={busy}
           scrollMode={scrollMode} wheelThreshold={sensitivities[sensitivity]} navigation={navigation}
           onVisiblePage={showVisiblePage} onPageTurn={turnPage} showAnnotations={tool === 'Annotate'} onEditAnnotation={editAnnotation}
-          textEditor={point} onSaveText={saveText} onCloseText={() => setPoint(null)}
-          onMoveText={() => { moveAnnotation(point.id, 'text', point.index); setPoint(null) }}
-          onDeleteText={() => { deleteAnnotation(point.id, 'text', point.index); setPoint(null) }}
+          annotationEditor={point} onSaveAnnotation={saveAnnotation} onCloseAnnotation={() => setPoint(null)}
+          onMoveAnnotation={() => { moveAnnotation(point.id, point.kind, point.index); setPoint(null) }}
+          onDeleteAnnotation={() => { deleteAnnotation(point.id, point.kind, point.index); setPoint(null) }}
           onChoose={() => chooser('open')} onSelect={choosePage} onPlace={placeAnnotation} onCancel={() => setPlacing(false)}
           onZoomReadout={setZoomReadout} onReady={setPreviewReady} />
         {fileOver && <div className="drop-overlay"><Icon name="upload" size={28} /> Drop PDFs here</div>}
@@ -819,6 +827,7 @@ export function App() {
           <li>Click a page and then Shift-click another to select the range in either view. Ctrl-click or Command-click toggles one page. Choose <strong>Group</strong> to move the selection as a block.</li>
           <li>Drag individual thumbnails within or between groups. Drag a group by its header to move it as a block.</li>
           <li>Choose <strong>Annotate → Add text</strong> and click a page to type directly into a text box. Click added text or a visible signature to edit, move, or delete it.</li>
+          <li>Choose <strong>Annotate → Add comment</strong> and click a page to place a sticky note. Saved comments stay interactive in the exported PDF.</li>
           <li>Choose <strong>Annotate → Sign and export</strong> to apply a digital signature with a .p12 or .pfx certificate. The certificate stays outside reload recovery.</li>
           <li>Choose <strong>Annotate → Verify signatures</strong> to check the digital signatures on the original PDF for the selected page.</li>
           <li>Use <strong>View</strong> at the bottom to choose a page grid or turn on Pagination in View settings. The zoom menu controls fit and magnification.</li>

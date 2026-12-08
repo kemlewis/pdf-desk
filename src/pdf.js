@@ -41,7 +41,9 @@ export async function exportPdf(pages, importedSources, { signing = false } = {}
   const firstSource = pages[0].source
   const originalOrder = importedSources.length === 1 && pages.length === firstSource.document.numPages &&
     pages.every((page, index) => page.source === firstSource && page.number === index + 1)
-  const unchanged = originalOrder && pages.every((page) => !page.turns && !page.text.length && !page.signatures?.length)
+  const unchanged = originalOrder && pages.every((page) => (
+    !page.turns && !page.text.length && !page.signatures?.length && !page.comments?.length
+  ))
   const sources = new Map()
   for (const source of importedSources) {
     const bytes = new Uint8Array(await source.file.arrayBuffer())
@@ -77,6 +79,7 @@ export async function exportPdf(pages, importedSources, { signing = false } = {}
   }
 
   const font = pages.some((page) => page.text.length) ? await output.embedFont(StandardFonts.Helvetica) : null
+  const addPageComments = pages.some((page) => page.comments?.length) ? (await import('./comments.js')).addPageComments : null
   const signatureImages = new Map()
   for (const page of pages) {
     for (const signature of page.signatures ?? []) {
@@ -96,6 +99,7 @@ export async function exportPdf(pages, importedSources, { signing = false } = {}
         ...signatureOrigin(signature), rotate: degrees(signature.angle),
       })
     }
+    addPageComments?.(outputPage, page.comments)
   })
   return output.save()
 }

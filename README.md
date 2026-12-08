@@ -8,6 +8,10 @@ The document viewer scrolls continuously and renders nearby pages as needed. Tur
 
 Choose **Annotate → Add text**, click the page, and type into the text box. Choose **Save text** or press Ctrl+Enter (Command+Enter on Mac). Click existing text to edit it on the page. You can also type or draw a visible signature, or choose a PNG, JPEG, or WebP file from your device, then place it on the page. **Export** creates the PDF in your browser and embeds visible signatures as images.
 
+### Add sticky-note comments
+
+Choose **Annotate → Add comment**, click where you want the note, and choose **Save comment** after typing. Click a saved note in the workspace to edit, move, or delete it. **Export** saves the notes as standard PDF annotations that compatible readers such as Acrobat can open in their comments panels.
+
 ### Sign and export with a certificate
 
 In **Annotate**, choose **Sign and export**, select a PKCS#12 certificate bundle (`.p12` or `.pfx`) containing your private key, and enter its password if it has one. PDF Desk uses [LibPDF](https://github.com/LibPDF-js/core) to apply a **PAdES B-B** signature to the exported PDF. The certificate and password are used for this operation in the browser and stay out of reload recovery. If you need to add another approval signature, reopen the original signed PDF and sign without editing it.

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useSta
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Icon } from './Icon'
 import { TextEditor } from './TextEditor'
+import { CommentEditor } from './CommentEditor'
+import { commentSize } from './annotations'
 import { pageViewport, renderPage } from './render-page'
 import { firstVisibleRow } from './visible-row'
 import { wheelPageTurn } from './page-turn'
@@ -200,13 +202,13 @@ export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, o
 
 function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom, active, selected, grid, placing, busy,
   onSelect, onPlace, onCancel, onZoomReadout, onReady, showAnnotations, onEditAnnotation,
-  textEditor, onSaveText, onCloseText, onMoveText, onDeleteText }) {
+  annotationEditor, onSaveAnnotation, onCloseAnnotation, onMoveAnnotation, onDeleteAnnotation }) {
   const canvasHost = useRef(null)
   const [complete, setComplete] = useState(null)
   const loaded = usePage(page)
   const pdfPage = loaded?.pdfPage
-  const editing = showAnnotations && textEditor?.id === page.id ? textEditor : null
-  const editingIndex = editing?.index
+  const editing = showAnnotations && annotationEditor?.id === page.id ? annotationEditor : null
+  const editingIndex = editing?.kind === 'text' ? editing.index : undefined
   const base = pdfPage ? pageViewport(pdfPage, page.turns, ACTUAL_SIZE) : null
   let scale = ACTUAL_SIZE
   if (base && typeof zoom === 'number') scale = ACTUAL_SIZE * zoom / 100
@@ -253,13 +255,24 @@ function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom,
       left = Math.max(0, Math.min(left, viewport.width - 100))
       top = Math.min(top + 18 * viewport.scale * pdfPage.userUnit * .85, viewport.height - 25)
     }
+    if (placing === 'comment' || placing?.kind === 'comment') {
+      const half = Math.min(commentSize * viewport.scale * pdfPage.userUnit, viewport.width, viewport.height) / 2
+      left = Math.max(half, Math.min(left, viewport.width - half))
+      top = Math.max(half, Math.min(top, viewport.height - half))
+    }
     const [x, y] = viewport.convertToPdfPoint(left, top)
     onPlace({ id: page.id, x, y, angle: viewport.rotation })
   }
 
-  const placingHere = placing && active && ready
-  const placementLabel = placing === 'text' ? 'Place text on this page'
+  const placingHere = placing && ready && (active || placing === 'comment')
+  const placementLabel = placing === 'comment' ? 'Place comment on this page'
+    : placing === 'text' ? 'Place text on this page'
     : placing?.moving ? 'Move annotation on this page' : 'Place signature on this page'
+  const Editor = editing?.kind === 'comment' ? CommentEditor : TextEditor
+  const viewport = complete?.viewport
+  const pins = page.comments ?? []
+  const newComment = editing?.kind === 'comment' && editing.index === undefined ? editing : null
+  const points = viewport && pdfPage ? viewport.scale * pdfPage.userUnit : 1
   return (
     <div className={`${grid ? 'grid-page' : 'single-preview'}${active ? ' active' : ''}${selected ? ' marked' : ''}`}
       aria-busy={!ready && !error} style={placeholderHeight && !ready ? { minHeight: placeholderHeight } : undefined}>
@@ -298,9 +311,24 @@ function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom,
               else onEditAnnotation(page, kind, index)
             }} />
         })}
-        {editing && complete?.viewport && <TextEditor key={editing.index ?? 'new'} annotation={editing}
-          viewport={complete.viewport} points={complete.viewport.scale * pdfPage.userUnit}
-          onSave={onSaveText} onClose={onCloseText} onMove={onMoveText} onDelete={onDeleteText} />}
+        {ready && (newComment ? [...pins, newComment] : pins).map((comment, index) => {
+          const [x, y] = viewport.convertToViewportPoint(comment.x, comment.y)
+          const draft = comment === newComment
+          const label = draft ? 'New sticky note' : `Edit comment: ${comment.value.replace(/\s+/g, ' ').slice(0, 64)}`
+          return <button key={comment.uuid ?? 'new'} className="comment-pin" type="button"
+            aria-label={label} title={label} aria-hidden={draft || undefined}
+            aria-expanded={editing?.kind === 'comment' && editing.index === index}
+            tabIndex={placing || editing || busy ? -1 : undefined}
+            style={{ left: x, top: y, width: Math.max(22, commentSize * points), pointerEvents: placing || draft ? 'none' : undefined }}
+            disabled={busy || draft}
+            onClick={(event) => {
+              if (event.shiftKey || event.ctrlKey || event.metaKey) onSelect(page.id, event)
+              else onEditAnnotation(page, 'comment', index)
+            }}><Icon name="comment" size={15} /></button>
+        })}
+        {editing && viewport && <Editor key={`${editing.kind}-${editing.index ?? 'new'}`} annotation={editing}
+          viewport={viewport} points={points}
+          onSave={onSaveAnnotation} onClose={onCloseAnnotation} onMove={onMoveAnnotation} onDelete={onDeleteAnnotation} />}
       </div>
       {grid && <span aria-hidden="true" className="grid-page-number">{pageNumber}</span>}
       {!ready && <p className="render-status" role="status">{error ? 'This page could not be previewed.' : 'Rendering page…'}</p>}
@@ -421,7 +449,7 @@ export function Viewer({ pages, pageIndex, marked, layout, scrollMode, wheelThre
     const element = view.current
     const gesture = { lastEvent: -Infinity, lastTurn: -Infinity, direction: 0, distance: 0 }
     function wheel(event) {
-      if (event.target.closest('.inline-text-editor') || event.ctrlKey || event.shiftKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
+      if (event.target.closest('.inline-text-editor, .inline-comment-editor') || event.ctrlKey || event.shiftKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
       event.preventDefault()
       const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1
       const direction = wheelPageTurn(gesture, event.deltaY * scale, event.timeStamp, wheelThreshold)
@@ -438,12 +466,12 @@ export function Viewer({ pages, pageIndex, marked, layout, scrollMode, wheelThre
     <section ref={view} className={`viewer${page ? '' : ' empty-viewer'}${continuous && page ? ' continuous-view' : ''}${pageTurns ? ' page-turn-view' : ''}`}
       aria-label="Document view" tabIndex={page ? 0 : undefined}
       onKeyDown={(event) => {
-        if (!pageTurns || event.target.closest('.inline-text-editor') || !['PageUp', 'PageDown'].includes(event.key)) return
+        if (!pageTurns || event.target.closest('.inline-text-editor, .inline-comment-editor') || !['PageUp', 'PageDown'].includes(event.key)) return
         event.preventDefault()
         onPageTurn(event.key === 'PageDown' ? 1 : -1)
       }}
       onTouchStart={(event) => {
-        touchStart.current = pageTurns && !event.target.closest('.inline-text-editor') && event.touches.length === 1
+        touchStart.current = pageTurns && !event.target.closest('.inline-text-editor, .inline-comment-editor') && event.touches.length === 1
           ? { x: event.touches[0].clientX, y: event.touches[0].clientY }
           : null
       }}

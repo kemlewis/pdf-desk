@@ -124,6 +124,16 @@ a { color: inherit; }
 .inline-text-actions input { width: 43px; font: inherit; }
 .inline-text-actions .button, .inline-text-actions .small-icon { min-height: 25px; padding: 2px 5px; white-space: nowrap; }
 .inline-text-editor .error { max-width: 220px; margin: 0; padding: 5px; background: white; }
+.comment-pin { position: absolute; transform: translate(-50%, -50%); aspect-ratio: 1; display: grid; place-items: center;
+  padding: 0; background: #ffdb66; color: #594011; border: 1px solid #a47723; border-radius: 4px; }
+.comment-pin:disabled { opacity: 1; }
+.comment-pin:hover:not(:disabled), .comment-pin[aria-expanded="true"] { background: #ffe69b; border-color: #594011; }
+.inline-comment-editor { position: absolute; z-index: 3; display: grid; gap: 5px; padding: 7px;
+  background: #fff7d8; border: 1px solid #be9639; border-radius: 6px; box-shadow: 0 3px 14px #24345540; }
+.inline-comment-editor textarea { width: 100%; padding: 6px; border: 1px solid #bd9f57; border-radius: 4px;
+  background: #fffdf4; color: var(--ink); font: inherit; resize: vertical; }
+.inline-comment-actions { display: flex; justify-content: end; align-items: center; gap: 3px; }
+.inline-comment-actions .button, .inline-comment-actions .small-icon { min-height: 25px; padding: 2px 5px; }
 .page-canvas.pending { opacity: .45; }
 .page-canvas.placing { outline: 2px solid var(--accent); outline-offset: 2px; cursor: crosshair; }
 .render-status { position: absolute; top: 50%; left: 50%; margin: 0; transform: translate(-50%, -50%); color: #3c4b6b; background: #f8faff; border: 1px solid var(--line); border-radius: 7px; padding: 9px 13px; white-space: nowrap; }
