@@ -5,7 +5,7 @@ const paths = {
   plus: 'M12 5v14M5 12h14',
   minus: 'M5 12h14',
   close: 'm6 6 12 12M18 6 6 18',
-  download: 'M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4',
+  export: 'M13 4h7v7m0-7-9 9m6 0v7H4V7h7',
   upload: 'M12 16V4m-4 4 4-4 4 4M5 16v4h14v-4',
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1M3 7v12h15l3-8H6l-3 8',
   help: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18ZM9.5 9a2.5 2.5 0 1 1 4 2c-1 .7-1.5 1-1.5 2m0 3h.01',

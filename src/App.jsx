@@ -495,7 +495,7 @@ export function App() {
     announce(`Page ${pageIndex + 1} deleted.`)
   }
 
-  async function download() {
+  async function exportDocument() {
     if (operation.current || !pages.length) return
     beginOperation()
     announce('Preparing your PDF…')
@@ -509,7 +509,7 @@ export function App() {
       link.click()
       link.remove()
       setTimeout(() => URL.revokeObjectURL(url), 30_000)
-      announce('PDF download started.')
+      announce('PDF export started.')
     } catch (error) {
       console.error(error)
       announce('The PDF could not be saved.', true)
@@ -652,7 +652,7 @@ export function App() {
           </div>
           <span className="privacy"><Icon name="lock" size={14} /> <span>Local only</span></span>
           <button className="title-tool" type="button" aria-label="Help" title="Help" onClick={() => helpDialog.current.showModal()}><Icon name="help" /></button>
-          <button className="button download" type="button" disabled={disabled} aria-label="Download PDF" title="Download PDF" onClick={download}><Icon name="download" /> <span>Download PDF</span></button>
+          <button className="button export" type="button" disabled={disabled} aria-label="Export PDF" title="Export PDF" onClick={exportDocument}><Icon name="export" /> <span>Export</span></button>
         </div>
       </header>
 
@@ -788,7 +788,7 @@ export function App() {
             <span><strong>Keep a local recovery copy</strong><small>Restore this tab after reloading. Turn this off to clear its saved copy.</small></span>
           </label>
           <p className="recovery-status" role="status">{
-            recoveryStatus === 'failed' ? 'Recovery storage is unavailable. Download your PDF before reloading.'
+            recoveryStatus === 'failed' ? 'Recovery storage is unavailable. Export your PDF before reloading.'
               : recoveryStatus === 'saving' ? 'Updating the recovery copy…'
                 : recoveryStatus === 'saved' ? 'Recovery copy saved on this device.'
                   : ''
@@ -807,7 +807,7 @@ export function App() {
           <li>Use <strong>View</strong> at the bottom to choose a page grid or turn on Pagination in View settings. The zoom menu controls fit and magnification.</li>
           <li>Use <strong>Page turns</strong> in the bottom bar to flip pages while scrolling. Reload recovery saves a local copy of the workspace for this tab.</li>
           <li>Undo or redo up to 100 recent edits from the title bar. Opening a new PDF starts a new editing history.</li>
-          <li>Choose <strong>Download PDF</strong> to save the new order with its bookmarks. If you delete a bookmarked page, its bookmark title is kept without the page link.</li>
+          <li>Choose <strong>Export</strong> to create and save the edited PDF on this device. If you delete a bookmarked page, its bookmark title is kept without the page link.</li>
         </ul>
         <p>Use unencrypted PDFs. Combining pages can affect interactive forms, and editing can invalidate signatures.</p>
         <p className="help-links"><a href="https://github.com/kemlewis/pdf-desk">Source on GitHub</a><a href="./LICENSE.txt">MIT License</a></p>

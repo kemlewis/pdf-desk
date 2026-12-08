@@ -6,7 +6,7 @@ The document viewer scrolls continuously and renders nearby pages as needed. Tur
 
 ### Add text and signatures
 
-In **Annotate**, choose **Add text** or **Add signature**. Type or draw a signature, or choose a PNG, JPEG, or WebP file from your device, then place it on the page. Click added text or a signature to edit its size or move or delete it. Visible signatures are embedded as images in the downloaded PDF. All processing stays in the browser.
+In **Annotate**, choose **Add text** or **Add signature**. Type or draw a signature, or choose a PNG, JPEG, or WebP file from your device, then place it on the page. Click added text or a signature to edit its size or move or delete it. **Export** generates the finished PDF in your browser and embeds visible signatures as images.
 
 ### Work with page groups
 
