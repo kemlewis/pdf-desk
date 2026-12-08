@@ -7,6 +7,7 @@ const supportFiles = new URL(
 )
 
 export class EncryptedPdfError extends Error {}
+export class ExistingSignatureError extends Error {}
 
 export async function openPdf(file) {
   const { getDocument, GlobalWorkerOptions } = await import('pdfjs-dist')
@@ -35,14 +36,29 @@ export function normalizeRotation(angle) {
   return ((angle % 360) + 360) % 360
 }
 
-export async function exportPdf(pages, importedSources) {
-  const { degrees, PDFDocument, StandardFonts } = await import('pdf-lib')
+export async function exportPdf(pages, importedSources, { signing = false } = {}) {
+  const { degrees, PDFDict, PDFDocument, PDFName, PDFSignature, StandardFonts } = await import('pdf-lib')
   const firstSource = pages[0].source
   const originalOrder = importedSources.length === 1 && pages.length === firstSource.document.numPages &&
     pages.every((page, index) => page.source === firstSource && page.number === index + 1)
+  const unchanged = originalOrder && pages.every((page) => !page.turns && !page.text.length && !page.signatures?.length)
   const sources = new Map()
   for (const source of importedSources) {
-    sources.set(source, await PDFDocument.load(await source.file.arrayBuffer(), { updateMetadata: false }))
+    const bytes = new Uint8Array(await source.file.arrayBuffer())
+    const document = await PDFDocument.load(bytes, { updateMetadata: false })
+    if (signing) {
+      const permissions = document.catalog.lookup(PDFName.of('Perms'))
+      if (permissions instanceof PDFDict && permissions.has(PDFName.of('DocMDP'))) {
+        throw new ExistingSignatureError('This PDF has a certification signature. Use a signing tool that can apply its certification permissions.')
+      }
+      if (unchanged) return bytes
+      if (document.catalog.AcroForm() && document.getForm().getFields().some(
+        (field) => field instanceof PDFSignature && field.acroField.V() instanceof PDFDict,
+      )) {
+        throw new ExistingSignatureError('These edits would invalidate an existing digital signature. Open the original PDF to add another signature without editing it.')
+      }
+    }
+    sources.set(source, document)
   }
 
   const output = originalOrder ? sources.get(firstSource) : await PDFDocument.create()

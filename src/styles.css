@@ -148,6 +148,7 @@ dialog { width: min(500px, calc(100% - 28px)); max-height: 85vh; padding: 20px; 
 dialog::backdrop { background: #14204080; }
 .dialog-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .dialog-heading h2 { margin: 0; font-size: 20px; letter-spacing: -.025em; }
+.dialog-hint { margin-block: 5px 0; font-size: 12px; }
 dialog ul { padding-left: 20px; }
 dialog p, dialog li { color: var(--muted); }
 dialog li + li { margin-top: 8px; }

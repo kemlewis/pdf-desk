@@ -8,6 +8,10 @@ The document viewer scrolls continuously and renders nearby pages as needed. Tur
 
 In **Annotate**, choose **Add text** or **Add signature**. Type or draw a signature, or choose a PNG, JPEG, or WebP file from your device, then place it on the page. Click added text or a signature to edit its size or move or delete it. **Export** generates the finished PDF in your browser and embeds visible signatures as images.
 
+### Sign and export with a certificate
+
+In **Annotate**, choose **Sign and export**, select a PKCS#12 certificate bundle (`.p12` or `.pfx`) containing your private key, and enter its password if it has one. PDF Desk uses [LibPDF](https://github.com/LibPDF-js/core) to apply a **PAdES B-B** signature to the exported PDF. The certificate and password are used for this operation in the browser and stay out of reload recovery. If you need to add another approval signature, reopen the original signed PDF and sign without editing it.
+
 ### Work with page groups
 
 Click a page and Shift-click another to select an inclusive range in the thumbnails or the main view. Ctrl-click or Command-click toggles one page in the selection. You can also check pages or groups in the thumbnail pane. Choose **Group** to combine the selected pages at the first selected position. Drag a thumbnail or use **Move earlier** and **Move later** to reorder individual pages inside a group. Drag a group header or use the group move buttons to move the whole group as a block. Groups contain pages only. Choose **Ungroup** to return the active group to individual pages. The downloaded PDF follows the workspace order.

@@ -3,10 +3,12 @@ import { Icon } from './Icon'
 import { Inspector, MAX_ZOOM, MIN_ZOOM, Viewer } from './Workspace'
 import { ViewPicker } from './ViewPicker'
 import { SignatureDialog } from './SignatureDialog'
+import { CertificateDialog } from './CertificateDialog'
 import { createHistory, recordEdit, stepHistory } from './history'
 import { groupSelectedPages, movePageBetweenBlocks, pageRange } from './selection'
 import { decodeRecovery, encodeRecovery, openRecoveryStore, readRecoveryPreference, writeRecoveryPreference } from './recovery'
-import { EncryptedPdfError, exportPdf, normalizeRotation, openPdf, supportsText } from './pdf'
+import { EncryptedPdfError, ExistingSignatureError, exportPdf, normalizeRotation, openPdf, supportsText } from './pdf'
+import { signPdf, SigningCertificateError } from './sign-pdf'
 
 const tools = ['Organize', 'View', 'Annotate']
 const zoomSteps = [25, 50, 75, 100, 125, 150, 200, 300, 400]
@@ -39,6 +41,17 @@ function Command({ icon, children, onClick, disabled, pressed }) {
   return <button className="command" type="button" onClick={onClick} disabled={disabled} aria-pressed={pressed}><Icon name={icon} />{children}</button>
 }
 
+function savePdf(bytes, filename) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.append(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 30_000)
+}
+
 export function App() {
   const [history, setHistory] = useState(createHistory)
   const { past, current: { blocks, sources, activeId }, future } = history
@@ -68,6 +81,7 @@ export function App() {
   const settingsDialog = useRef(null)
   const textDialog = useRef(null)
   const signatureDialog = useRef(null)
+  const certificateDialog = useRef(null)
   const draft = useRef(null)
   const draftSize = useRef(null)
   const importMode = useRef('open')
@@ -193,7 +207,8 @@ export function App() {
   }, [past, sources, future])
 
   const changeHistory = useCallback((direction) => {
-    if (operation.current || helpDialog.current?.open || settingsDialog.current?.open || textDialog.current?.open || signatureDialog.current?.open) return
+    if (operation.current || helpDialog.current?.open || settingsDialog.current?.open || textDialog.current?.open ||
+        signatureDialog.current?.open || certificateDialog.current?.open) return
     const next = stepHistory(history, direction)
     if (next === history) return
     const undoing = direction === 'undo'
@@ -212,7 +227,8 @@ export function App() {
           (event.target.isContentEditable || event.target.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select'))) return
       const key = event.key.toLowerCase()
       if (key !== 'z' && key !== 'y') return
-      if (operation.current || helpDialog.current?.open || settingsDialog.current?.open || textDialog.current?.open || signatureDialog.current?.open) return
+      if (operation.current || helpDialog.current?.open || settingsDialog.current?.open || textDialog.current?.open ||
+          signatureDialog.current?.open || certificateDialog.current?.open) return
       const redo = key === 'y' || event.shiftKey
       if (redo ? !future.length : !past.length) return
       event.preventDefault()
@@ -231,7 +247,8 @@ export function App() {
   }
 
   const showVisiblePage = useCallback((id) => {
-    if (operation.current || settingsDialog.current?.open || textDialog.current?.open || signatureDialog.current?.open) return
+    if (operation.current || settingsDialog.current?.open || textDialog.current?.open ||
+        signatureDialog.current?.open || certificateDialog.current?.open) return
     setHistory((previous) => previous.current.activeId === id
       ? previous
       : { ...previous, current: { ...previous.current, activeId: id } })
@@ -501,18 +518,28 @@ export function App() {
     announce('Preparing your PDF…')
     try {
       const bytes = await exportPdf(pages, sources)
-      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
-      const link = document.createElement('a')
-      link.href = url
-      link.download = pages[0].source.file.name.replace(/\.pdf$/i, '') + '-edited.pdf'
-      document.body.append(link)
-      link.click()
-      link.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 30_000)
+      savePdf(bytes, pages[0].source.file.name.replace(/\.pdf$/i, '') + '-edited.pdf')
       announce('PDF export started.')
     } catch (error) {
       console.error(error)
       announce('The PDF could not be saved.', true)
+    } finally {
+      endOperation()
+    }
+  }
+
+  async function signAndExport(certificate, password) {
+    if (operation.current || !pages.length) return 'Open a PDF before signing.'
+    beginOperation()
+    try {
+      const bytes = await exportPdf(pages, sources, { signing: true })
+      const signed = await signPdf(bytes, certificate, password)
+      savePdf(signed, pages[0].source.file.name.replace(/\.pdf$/i, '') + '-signed.pdf')
+      announce('Signed PDF export started.')
+      return null
+    } catch (error) {
+      if (error instanceof SigningCertificateError || error instanceof ExistingSignatureError) return error.message
+      return 'The PDF could not be signed. Check that your certificate and its private key are supported.'
     } finally {
       endOperation()
     }
@@ -617,14 +644,14 @@ export function App() {
   return (
     <main className="app"
       onDragOver={(event) => {
-        if (!event.dataTransfer.types.includes('Files') || signatureDialog.current?.open) return
+        if (!event.dataTransfer.types.includes('Files') || signatureDialog.current?.open || certificateDialog.current?.open) return
         event.preventDefault()
         event.dataTransfer.dropEffect = busy ? 'none' : 'copy'
         setFileOver(!busy)
       }}
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFileOver(false) }}
       onDrop={(event) => {
-        if (!event.dataTransfer.types.includes('Files') || signatureDialog.current?.open) return
+        if (!event.dataTransfer.types.includes('Files') || signatureDialog.current?.open || certificateDialog.current?.open) return
         event.preventDefault()
         setFileOver(false)
         importFiles([...event.dataTransfer.files], page ? 'merge' : 'open')
@@ -695,6 +722,7 @@ export function App() {
           {tool === 'Annotate' && <>
             <Command icon="text" disabled={disabled || !previewReady} pressed={placing === 'text'} onClick={startText}>Add text</Command>
             <Command icon="signature" disabled={disabled || !previewReady} onClick={() => { setPlacing(false); setSignatureEdit({}) }}>Add signature</Command>
+            <Command icon="lock" disabled={disabled} onClick={() => { setPlacing(false); certificateDialog.current.showModal() }}>Sign and export</Command>
           </>}
         </div>
       </div>
@@ -804,6 +832,7 @@ export function App() {
           <li>Click a page and then Shift-click another to select the range in either view. Ctrl-click or Command-click toggles one page. Choose <strong>Group</strong> to move the selection as a block.</li>
           <li>Drag individual thumbnails within or between groups. Drag a group by its header to move it as a block.</li>
           <li>In <strong>Annotate</strong>, add text or a signature. Click a placed annotation to edit, move, or delete it.</li>
+          <li>Choose <strong>Annotate → Sign and export</strong> to apply a digital signature with a .p12 or .pfx certificate. The certificate stays outside reload recovery.</li>
           <li>Use <strong>View</strong> at the bottom to choose a page grid or turn on Pagination in View settings. The zoom menu controls fit and magnification.</li>
           <li>Use <strong>Page turns</strong> in the bottom bar to flip pages while scrolling. Reload recovery saves a local copy of the workspace for this tab.</li>
           <li>Undo or redo up to 100 recent edits from the title bar. Opening a new PDF starts a new editing history.</li>
@@ -836,6 +865,7 @@ export function App() {
         onMove={() => moveAnnotation(signatureEdit.id, 'signature', signatureEdit.index)}
         onDelete={() => deleteAnnotation(signatureEdit.id, 'signature', signatureEdit.index)}
         onClose={() => setSignatureEdit(null)} />}
+      <CertificateDialog dialogRef={certificateDialog} onSign={signAndExport} />
     </main>
   )
 }
