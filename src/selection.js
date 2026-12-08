@@ -32,3 +32,29 @@ export function groupSelectedPages(blocks, marked, group, createContinuation) {
   }
   return next
 }
+
+export function movePageBetweenBlocks(blocks, pageId, targetBlockId, targetPageId, position) {
+  const source = blocks.find((block) => block.pages.some((page) => page.id === pageId))
+  const target = blocks.find((block) => block.id === targetBlockId)
+  if (!source || !target || targetPageId === pageId || (source === target && !source.label)) return blocks
+  if (targetPageId != null && !target.pages.some((item) => item.id === targetPageId)) return blocks
+  const page = source.pages.find((item) => item.id === pageId)
+  const remaining = source.pages.filter((item) => item.id !== pageId)
+  const after = position === 'after'
+  const next = blocks.flatMap((block) => {
+    if (block === target && block.label) {
+      const destination = [...(block === source ? remaining : block.pages)]
+      const index = targetPageId == null ? (after ? destination.length : 0)
+        : destination.findIndex((item) => item.id === targetPageId) + Number(after)
+      destination.splice(index, 0, page)
+      return destination.every((item, index) => item === block.pages[index]) ? [block] : [{ ...block, pages: destination }]
+    }
+    if (block === source) return remaining.length ? [{ ...block, pages: remaining }] : []
+    if (block === target) {
+      const single = source.label ? { id: page.id, pages: [page] } : source
+      return after ? [block, single] : [single, block]
+    }
+    return [block]
+  })
+  return next.length === blocks.length && next.every((block, index) => block === blocks[index]) ? blocks : next
+}

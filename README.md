@@ -2,11 +2,15 @@
 
 PDF Desk is a free, open-source PDF editor that runs in your browser. Merge PDFs by appending files, or insert a PDF after the current page. Reorder pages with drag and drop or the move buttons. The React workspace includes a collapsible thumbnail pane, page navigation, grid views from 1 × 1 to 4 × 4, and fit or percentage zoom. The title bar can undo and redo up to 100 edits per document session.
 
-The document viewer scrolls continuously and renders nearby pages as needed. Turn on **Page turns** in the bottom bar to flip one page or grid at a time with the wheel, trackpad, Page Up/Page Down keys, or a swipe. **View → View settings** also offers **Pagination** for button-based navigation. Your browser remembers the scroll mode.
+The document viewer scrolls continuously and renders nearby pages as needed. Turn on **Page turns** in the bottom bar to flip pages or grids with the wheel, trackpad, Page Up/Page Down keys, or a swipe. Sustained scrolling keeps turning pages. Set **Page turn sensitivity** under **View → View settings**, where you can also select **Pagination** for button-based navigation.
+
+### Add text and signatures
+
+In **Annotate**, choose **Add text** or **Add signature**. Type or draw a signature, or choose a PNG, JPEG, or WebP file from your device, then place it on the page. Click added text or a signature to edit its size or move or delete it. Visible signatures are embedded as images in the downloaded PDF. All processing stays in the browser.
 
 ### Work with page groups
 
-Click a page and Shift-click another to select an inclusive range in the thumbnails or the main view. Ctrl-click or Command-click toggles one page in the selection. You can also check pages or groups in the thumbnail pane. Choose **Group** to combine the selected pages at the first selected position. Collapse the group and drag its header or use the move buttons to move it as one block. Choose **Ungroup** to return the active group to individual pages. The downloaded PDF follows the workspace order.
+Click a page and Shift-click another to select an inclusive range in the thumbnails or the main view. Ctrl-click or Command-click toggles one page in the selection. You can also check pages or groups in the thumbnail pane. Choose **Group** to combine the selected pages at the first selected position. Drag a thumbnail or use **Move earlier** and **Move later** to reorder individual pages inside a group. Drag a group header or use the group move buttons to move the whole group as a block. Groups contain pages only. Choose **Ungroup** to return the active group to individual pages. The downloaded PDF follows the workspace order.
 
 ### Bookmarks
 

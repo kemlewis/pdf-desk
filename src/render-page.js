@@ -1,4 +1,16 @@
 import { normalizeRotation } from './pdf'
+import { sizeForSignature } from './annotations'
+
+const signatureImages = new WeakMap()
+
+function loadSignature(signature) {
+  if (!signatureImages.has(signature)) {
+    const image = new Image()
+    image.src = signature.png
+    signatureImages.set(signature, image.decode().then(() => image))
+  }
+  return signatureImages.get(signature)
+}
 
 export function pageViewport(pdfPage, turns, scale) {
   return pdfPage.getViewport({ scale, rotation: normalizeRotation(pdfPage.rotate + turns) })
@@ -19,20 +31,39 @@ export function renderPage(pdfPage, page, viewport, maxPixels = 8_000_000) {
   const transform = [canvas.width / viewport.width, 0, 0, canvas.height / viewport.height, 0, 0]
   const task = pdfPage.render({ canvas, viewport, transform })
 
-  const ready = task.promise.then(() => {
+  const ready = task.promise.then(async () => {
     const context = canvas.getContext('2d')
     context.setTransform(...transform)
-    for (const annotation of page.text) {
+    const regions = []
+    const points = viewport.scale * pdfPage.userUnit
+    function draw(annotation, paint) {
       const [x, y] = viewport.convertToViewportPoint(annotation.x, annotation.y)
+      const angle = viewport.rotation - annotation.angle
       context.save()
       context.translate(x, y)
-      context.rotate((viewport.rotation - annotation.angle) * Math.PI / 180)
-      context.fillStyle = '#000'
-      context.font = `${annotation.size * viewport.scale * pdfPage.userUnit}px Arial, sans-serif`
-      context.fillText(annotation.value, 0, 0)
+      context.rotate(angle * Math.PI / 180)
+      const region = paint()
       context.restore()
+      regions.push({ x, y, angle, ...region })
     }
-    return canvas
+    page.text.forEach((annotation, index) => draw(annotation, () => {
+      const size = annotation.size * points
+      context.fillStyle = '#000'
+      context.font = `${size}px Arial, sans-serif`
+      context.fillText(annotation.value, 0, 0)
+      return { kind: 'text', index, width: context.measureText(annotation.value).width, height: size * 1.25 }
+    }))
+    for (const [index, signature] of (page.signatures ?? []).entries()) {
+      const image = await loadSignature(signature)
+      draw(signature, () => {
+        const size = sizeForSignature(signature)
+        const width = size.width * points
+        const height = size.height * points
+        context.drawImage(image, 0, 0, width, height)
+        return { kind: 'signature', index, width, height }
+      })
+    }
+    return { canvas, regions }
   })
   return { ready, cancel: () => task.cancel() }
 }

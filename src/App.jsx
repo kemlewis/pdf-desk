@@ -2,8 +2,9 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRe
 import { Icon } from './Icon'
 import { Inspector, MAX_ZOOM, MIN_ZOOM, Viewer } from './Workspace'
 import { ViewPicker } from './ViewPicker'
+import { SignatureDialog } from './SignatureDialog'
 import { createHistory, recordEdit, stepHistory } from './history'
-import { groupSelectedPages, pageRange } from './selection'
+import { groupSelectedPages, movePageBetweenBlocks, pageRange } from './selection'
 import { decodeRecovery, encodeRecovery, openRecoveryStore, readRecoveryPreference, writeRecoveryPreference } from './recovery'
 import { EncryptedPdfError, exportPdf, normalizeRotation, openPdf, supportsText } from './pdf'
 
@@ -11,6 +12,18 @@ const tools = ['Organize', 'View', 'Annotate']
 const zoomSteps = [25, 50, 75, 100, 125, 150, 200, 300, 400]
 const single = (page) => ({ id: page.id, pages: [page] })
 const scrollPreference = 'pdf-desk-scroll-mode'
+const sensitivityPreference = 'pdf-desk-page-turn-sensitivity'
+const sensitivities = { low: 160, normal: 80, high: 35 }
+
+function readSensitivity() {
+  try {
+    const value = localStorage.getItem(sensitivityPreference)
+    if (Object.hasOwn(sensitivities, value)) return value
+  } catch {
+    // Use the default when browser preferences are unavailable.
+  }
+  return 'normal'
+}
 
 function readScrollMode() {
   try {
@@ -35,6 +48,7 @@ export function App() {
   const [zoom, setZoom] = useState('page')
   const [layout, setLayout] = useState({ columns: 1, rows: 1 })
   const [scrollMode, setScrollMode] = useState(readScrollMode)
+  const [sensitivity, setSensitivity] = useState(readSensitivity)
   const [recoveryEnabled, setRecoveryEnabled] = useState(readRecoveryPreference)
   const [recoveryReady, setRecoveryReady] = useState(false)
   const [recoveryStatus, setRecoveryStatus] = useState('loading')
@@ -46,13 +60,16 @@ export function App() {
   const [fileOver, setFileOver] = useState(false)
   const [placing, setPlacing] = useState(false)
   const [point, setPoint] = useState(null)
+  const [signatureEdit, setSignatureEdit] = useState(null)
   const [textError, setTextError] = useState('')
   const [placingBusy, setPlacingBusy] = useState(false)
   const input = useRef(null)
   const helpDialog = useRef(null)
   const settingsDialog = useRef(null)
   const textDialog = useRef(null)
+  const signatureDialog = useRef(null)
   const draft = useRef(null)
+  const draftSize = useRef(null)
   const importMode = useRef('open')
   const openSources = useRef(new Set())
   const nextId = useRef(1)
@@ -68,6 +85,7 @@ export function App() {
   const pageIndex = pages.findIndex((page) => page.id === activeId)
   const activeBlockIndex = blocks.findIndex((block) => block.pages.some((page) => page.id === activeId))
   const activeBlock = blocks[activeBlockIndex]
+  const groupPageIndex = activeBlock?.label ? activeBlock.pages.findIndex((item) => item.id === activeId) : -1
   const page = pages[pageIndex]
   const markedBlocks = blocks.filter((block) => block.pages.some((item) => marked.has(item.id)))
   const canGroup = marked.size > 1 && (markedBlocks.length > 1 || markedBlocks[0]?.pages.length > marked.size)
@@ -175,7 +193,7 @@ export function App() {
   }, [past, sources, future])
 
   const changeHistory = useCallback((direction) => {
-    if (operation.current || helpDialog.current?.open || settingsDialog.current?.open || textDialog.current?.open) return
+    if (operation.current || helpDialog.current?.open || settingsDialog.current?.open || textDialog.current?.open || signatureDialog.current?.open) return
     const next = stepHistory(history, direction)
     if (next === history) return
     const undoing = direction === 'undo'
@@ -194,7 +212,7 @@ export function App() {
           (event.target.isContentEditable || event.target.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select'))) return
       const key = event.key.toLowerCase()
       if (key !== 'z' && key !== 'y') return
-      if (operation.current || helpDialog.current?.open || settingsDialog.current?.open || textDialog.current?.open) return
+      if (operation.current || helpDialog.current?.open || settingsDialog.current?.open || textDialog.current?.open || signatureDialog.current?.open) return
       const redo = key === 'y' || event.shiftKey
       if (redo ? !future.length : !past.length) return
       event.preventDefault()
@@ -213,7 +231,7 @@ export function App() {
   }
 
   const showVisiblePage = useCallback((id) => {
-    if (operation.current || settingsDialog.current?.open || textDialog.current?.open) return
+    if (operation.current || settingsDialog.current?.open || textDialog.current?.open || signatureDialog.current?.open) return
     setHistory((previous) => previous.current.activeId === id
       ? previous
       : { ...previous, current: { ...previous.current, activeId: id } })
@@ -281,6 +299,15 @@ export function App() {
       setRecoveryEnabled(enabled)
     } catch {
       setRecoveryStatus('failed')
+    }
+  }
+
+  function changeSensitivity(value) {
+    setSensitivity(value)
+    try {
+      localStorage.setItem(sensitivityPreference, value)
+    } catch {
+      // The selection still applies to this session.
     }
   }
 
@@ -422,6 +449,24 @@ export function App() {
     announce(`${moved.label || 'Page'} moved to position ${pagePosition}.`)
   }
 
+  function movePageItem(id, targetBlockId, targetPageId, position) {
+    if (busy) return
+    const next = movePageBetweenBlocks(blocks, id, targetBlockId, targetPageId, position)
+    if (next === blocks) return
+    edit('page move', { blocks: next })
+    const pagePosition = next.flatMap((block) => block.pages).findIndex((item) => item.id === id) + 1
+    announce(`Page moved to position ${pagePosition}.`)
+  }
+
+  function moveActivePage(direction) {
+    const position = direction < 0 ? 'before' : 'after'
+    if (activeBlock.label) {
+      movePageItem(activeId, activeBlock.id, activeBlock.pages[groupPageIndex + direction].id, position)
+    } else {
+      moveBlock(activeBlock.id, blocks[activeBlockIndex + direction].id, position)
+    }
+  }
+
   function editPage(id, label, update) {
     const next = blocks.map((block) => block.pages.some((item) => item.id === id)
       ? { ...block, pages: block.pages.map((item) => item.id === id ? update(item) : item) }
@@ -474,16 +519,72 @@ export function App() {
   }
 
   function startText() {
-    setPlacing(!placing)
-    if (!placing) announce('Click the page to place text, or press Enter to use the upper left.')
+    const enabling = placing !== 'text'
+    setPlacing(enabling ? 'text' : false)
+    if (enabling) announce('Click the page to place text, or press Enter to use the upper left.')
   }
 
-  function openText(position) {
+  function openText(position, annotation) {
+    setPlacing(false)
     setPoint(position)
     setTextError('')
-    draft.current.value = ''
+    draft.current.value = annotation?.value ?? ''
+    draftSize.current.value = annotation?.size ?? 18
     textDialog.current.showModal()
     draft.current.focus()
+  }
+
+  function editAnnotation(item, kind, index) {
+    viewPage(item.id)
+    if (kind === 'text') openText({ ...item.text[index], id: item.id, index }, item.text[index])
+    else setSignatureEdit({ id: item.id, index, annotation: item.signatures[index] })
+  }
+
+  function changeAnnotation(id, kind, index, label, changes) {
+    const field = kind === 'text' ? 'text' : 'signatures'
+    editPage(id, label, (item) => {
+      const annotations = item[field] ?? []
+      return { ...item, [field]: index === undefined ? [...annotations, changes]
+        : changes === null ? annotations.filter((_, current) => current !== index)
+          : annotations.map((annotation, current) => current === index ? { ...annotation, ...changes } : annotation) }
+    })
+  }
+
+  function moveAnnotation(id, kind, index) {
+    setPlacing({ id, kind, index, moving: true })
+    announce('Click a new position on the page, or press Enter to use the upper left.')
+  }
+
+  function deleteAnnotation(id, kind, index) {
+    changeAnnotation(id, kind, index, `${kind} deletion`, null)
+    announce(kind === 'text' ? 'Text deleted.' : 'Signature deleted.')
+  }
+
+  function placeAnnotation(position) {
+    if (placing === 'text') {
+      openText(position)
+      return
+    }
+    if (!placing || (placing.moving && placing.id !== position.id)) return
+    const { id, x, y, angle } = position
+    if (placing.moving) {
+      changeAnnotation(id, placing.kind, placing.index, `${placing.kind} move`, { x, y })
+      announce('Annotation moved.')
+    } else {
+      changeAnnotation(id, 'signature', undefined, 'signature placement', { ...placing.signature, x, y, angle })
+      announce('Signature added.')
+    }
+    setPlacing(false)
+  }
+
+  function saveSignature(signature) {
+    if (signatureEdit.annotation) {
+      changeAnnotation(signatureEdit.id, 'signature', signatureEdit.index, 'signature resize', signature)
+      announce('Signature updated.')
+    } else {
+      setPlacing({ signature })
+      announce('Click the page to place the signature, or press Enter to use the upper left.')
+    }
   }
 
   async function saveText(event) {
@@ -498,10 +599,10 @@ export function App() {
         return
       }
       if (!textDialog.current.open || !point) return
-      const { id, ...coordinates } = point
-      editPage(id, 'text placement', (item) => ({ ...item, text: [...item.text, { ...coordinates, size, value }] }))
+      const { id, index, x, y, angle } = point
+      changeAnnotation(id, 'text', index, index === undefined ? 'text placement' : 'text edit', { x, y, angle, size, value })
       textDialog.current.close()
-      announce('Text added.')
+      announce(index === undefined ? 'Text added.' : 'Text updated.')
     } finally {
       setPlacingBusy(false)
     }
@@ -516,14 +617,14 @@ export function App() {
   return (
     <main className="app"
       onDragOver={(event) => {
-        if (!event.dataTransfer.types.includes('Files')) return
+        if (!event.dataTransfer.types.includes('Files') || signatureDialog.current?.open) return
         event.preventDefault()
         event.dataTransfer.dropEffect = busy ? 'none' : 'copy'
         setFileOver(!busy)
       }}
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFileOver(false) }}
       onDrop={(event) => {
-        if (!event.dataTransfer.types.includes('Files')) return
+        if (!event.dataTransfer.types.includes('Files') || signatureDialog.current?.open) return
         event.preventDefault()
         setFileOver(false)
         importFiles([...event.dataTransfer.files], page ? 'merge' : 'open')
@@ -564,10 +665,16 @@ export function App() {
               <Command icon="layers" disabled={busy} onClick={() => chooser(page ? 'merge' : 'open')}>Merge PDFs</Command>
               <Command icon="plus" disabled={disabled} onClick={() => chooser('insert')}>Insert PDF</Command>
               <span className="separator" aria-hidden="true" />
-              <Command icon="left" disabled={disabled || activeBlockIndex < 1}
-                onClick={() => moveBlock(activeBlock.id, blocks[activeBlockIndex - 1].id, 'before')}>Move earlier</Command>
-              <Command icon="right" disabled={disabled || activeBlockIndex === blocks.length - 1}
-                onClick={() => moveBlock(activeBlock.id, blocks[activeBlockIndex + 1].id, 'after')}>Move later</Command>
+              <Command icon="left" disabled={disabled || (groupPageIndex >= 0 ? groupPageIndex === 0 : activeBlockIndex < 1)}
+                onClick={() => moveActivePage(-1)}>Move earlier</Command>
+              <Command icon="right" disabled={disabled || (groupPageIndex >= 0 ? groupPageIndex === activeBlock.pages.length - 1 : activeBlockIndex === blocks.length - 1)}
+                onClick={() => moveActivePage(1)}>Move later</Command>
+              {groupPageIndex >= 0 && <>
+                <Command icon="left" disabled={busy || activeBlockIndex === 0}
+                  onClick={() => moveBlock(activeBlock.id, blocks[activeBlockIndex - 1].id, 'before')}>Move group earlier</Command>
+                <Command icon="right" disabled={busy || activeBlockIndex === blocks.length - 1}
+                  onClick={() => moveBlock(activeBlock.id, blocks[activeBlockIndex + 1].id, 'after')}>Move group later</Command>
+              </>}
               <Command icon="rotate" disabled={disabled} onClick={rotatePage}>Rotate right</Command>
               <Command icon="trash" disabled={disabled} onClick={deletePage}>Delete page</Command>
               <span className="separator" aria-hidden="true" />
@@ -585,16 +692,21 @@ export function App() {
               <Command icon="settings" onClick={() => settingsDialog.current.showModal()}>View settings</Command>
             </>
           )}
-          {tool === 'Annotate' && <Command icon="text" disabled={disabled || !previewReady} pressed={placing} onClick={startText}>Add text</Command>}
+          {tool === 'Annotate' && <>
+            <Command icon="text" disabled={disabled || !previewReady} pressed={placing === 'text'} onClick={startText}>Add text</Command>
+            <Command icon="signature" disabled={disabled || !previewReady} onClick={() => { setPlacing(false); setSignatureEdit({}) }}>Add signature</Command>
+          </>}
         </div>
       </div>
 
       <div className={`workspace${paneVisible ? '' : ' pane-hidden'}${fileOver ? ' file-over' : ''}`}>
         <Inspector blocks={blocks} activeId={activeId} marked={marked} visible={paneVisible} busy={busy}
-          onChoose={chooseThumbnail} onMark={markBlock} onMove={moveBlock} onToggle={() => setPaneVisible(false)} />
+          onChoose={chooseThumbnail} onMark={markBlock} onMove={moveBlock} onMovePage={movePageItem}
+          onToggle={() => setPaneVisible(false)} />
         <Viewer pages={pages} pageIndex={pageIndex} marked={marked} layout={layout} zoom={zoom} placing={placing} busy={busy}
-          scrollMode={scrollMode} navigation={navigation} onVisiblePage={showVisiblePage} onPageTurn={turnPage}
-          onChoose={() => chooser('open')} onSelect={choosePage} onPlace={openText} onCancel={() => setPlacing(false)}
+          scrollMode={scrollMode} wheelThreshold={sensitivities[sensitivity]} navigation={navigation}
+          onVisiblePage={showVisiblePage} onPageTurn={turnPage} showAnnotations={tool === 'Annotate'} onEditAnnotation={editAnnotation}
+          onChoose={() => chooser('open')} onSelect={choosePage} onPlace={placeAnnotation} onCancel={() => setPlacing(false)}
           onZoomReadout={setZoomReadout} onReady={setPreviewReady} />
         {fileOver && <div className="drop-overlay"><Icon name="upload" size={28} /> Drop PDFs here</div>}
       </div>
@@ -663,6 +775,11 @@ export function App() {
             <span><strong>Pagination</strong><small>Use page navigation to move between pages or grids.</small></span>
           </label>
         </fieldset>
+        <label htmlFor="page-turn-sensitivity">Page turn sensitivity</label>
+        <select id="page-turn-sensitivity" className="settings-select" value={sensitivity}
+          onChange={(event) => changeSensitivity(event.target.value)}>
+          <option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option>
+        </select>
         <fieldset className="view-settings">
           <legend>Reload recovery</legend>
           <label>
@@ -685,6 +802,8 @@ export function App() {
         <ul>
           <li><strong>Merge PDFs</strong> appends files. <strong>Insert PDF</strong> places all its pages after the current page.</li>
           <li>Click a page and then Shift-click another to select the range in either view. Ctrl-click or Command-click toggles one page. Choose <strong>Group</strong> to move the selection as a block.</li>
+          <li>Drag individual thumbnails within or between groups. Drag a group by its header to move it as a block.</li>
+          <li>In <strong>Annotate</strong>, add text or a signature. Click a placed annotation to edit, move, or delete it.</li>
           <li>Use <strong>View</strong> at the bottom to choose a page grid or turn on Pagination in View settings. The zoom menu controls fit and magnification.</li>
           <li>Use <strong>Page turns</strong> in the bottom bar to flip pages while scrolling. Reload recovery saves a local copy of the workspace for this tab.</li>
           <li>Undo or redo up to 100 recent edits from the title bar. Opening a new PDF starts a new editing history.</li>
@@ -693,20 +812,30 @@ export function App() {
         <p>Use unencrypted PDFs. Combining pages can affect interactive forms, and editing can invalidate signatures.</p>
         <p className="help-links"><a href="https://github.com/kemlewis/pdf-desk">Source on GitHub</a><a href="./LICENSE.txt">MIT License</a></p>
       </dialog>
-      <dialog ref={textDialog} onClose={() => { setPoint(null); setPlacing(false) }}>
+      <dialog ref={textDialog} onClose={() => setPoint(null)}>
         <form onSubmit={saveText}>
-          <div className="dialog-heading"><h2>Add text</h2><button className="small-icon" type="button"
+          <div className="dialog-heading"><h2>{point?.index === undefined ? 'Add text' : 'Edit text'}</h2><button className="small-icon" type="button"
             aria-label="Cancel adding text" onClick={() => textDialog.current.close()}><Icon name="close" /></button></div>
           <label htmlFor="annotation-text">Text</label><input ref={draft} id="annotation-text" maxLength={160} required autoComplete="off" />
           <label htmlFor="annotation-size">Size (pt)</label>
-          <input id="annotation-size" name="size" type="number" min={6} max={96} defaultValue={18} required />
+          <input ref={draftSize} id="annotation-size" name="size" type="number" min={6} max={96} defaultValue={18} required />
           {textError && <p className="error" role="alert">{textError}</p>}
           <div className="dialog-actions">
+            {point?.index !== undefined && <>
+              <button className="button neutral" type="button" disabled={placingBusy}
+                onClick={() => { moveAnnotation(point.id, 'text', point.index); textDialog.current.close() }}>Move</button>
+              <button className="button neutral" type="button" disabled={placingBusy}
+                onClick={() => { deleteAnnotation(point.id, 'text', point.index); textDialog.current.close() }}>Delete</button>
+            </>}
             <button className="button neutral" type="button" onClick={() => textDialog.current.close()}>Cancel</button>
-            <button className="button primary" type="submit" disabled={placingBusy}>Place text</button>
+            <button className="button primary" type="submit" disabled={placingBusy}>{point?.index === undefined ? 'Place text' : 'Save text'}</button>
           </div>
         </form>
       </dialog>
+      {signatureEdit && <SignatureDialog dialogRef={signatureDialog} annotation={signatureEdit.annotation} onSave={saveSignature}
+        onMove={() => moveAnnotation(signatureEdit.id, 'signature', signatureEdit.index)}
+        onDelete={() => deleteAnnotation(signatureEdit.id, 'signature', signatureEdit.index)}
+        onClose={() => setSignatureEdit(null)} />}
     </main>
   )
 }

@@ -3,6 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { Icon } from './Icon'
 import { pageViewport, renderPage } from './render-page'
 import { firstVisibleRow } from './visible-row'
+import { wheelPageTurn } from './page-turn'
 
 export const ACTUAL_SIZE = 96 / 72
 export const MIN_ZOOM = 25
@@ -47,7 +48,7 @@ function Thumbnail({ page }) {
     const render = renderPage(pdfPage, page, viewport)
     let current = true
     render.ready.then(
-      (canvas) => { if (current) target.replaceChildren(canvas) },
+      ({ canvas }) => { if (current) target.replaceChildren(canvas) },
       () => {},
     )
     return () => {
@@ -58,7 +59,7 @@ function Thumbnail({ page }) {
   return <span ref={element} className="thumbnail" aria-hidden="true" />
 }
 
-export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, onMark, onMove, onToggle }) {
+export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, onMark, onMove, onMovePage, onToggle }) {
   const [collapsed, setCollapsed] = useState(new Set())
   const [drop, setDrop] = useState(null)
   const dragging = useRef(null)
@@ -80,13 +81,13 @@ export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, o
     })
   }
 
-  function dragStart(event, id) {
+  function dragStart(event, blockId, pageId) {
     if (busy) {
       event.preventDefault()
       return
     }
-    dragging.current = id
-    event.dataTransfer.setData(pageDragType, String(id))
+    dragging.current = { blockId, pageId }
+    event.dataTransfer.setData(pageDragType, String(pageId ?? blockId))
     event.dataTransfer.effectAllowed = 'move'
   }
 
@@ -95,24 +96,34 @@ export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, o
     setDrop(null)
   }
 
-  function dragOver(event, id) {
-    if (dragging.current === null || dragging.current === id) return
+  function dragOver(event, blockId, pageId) {
+    const source = dragging.current
+    if (!source || (pageId !== undefined && source.pageId === undefined)) return
+    event.stopPropagation()
+    if (source.pageId === pageId && source.blockId === blockId) {
+      setDrop(null)
+      return
+    }
     event.preventDefault()
     event.dataTransfer.dropEffect = 'move'
     const slot = event.currentTarget.getBoundingClientRect()
     const position = event.clientY < slot.top + slot.height / 2 ? 'before' : 'after'
-    setDrop((previous) => previous?.id === id && previous.position === position ? previous : { id, position })
+    setDrop((previous) => previous?.blockId === blockId && previous.pageId === pageId && previous.position === position
+      ? previous : { blockId, pageId, position })
     const list = items.current.getBoundingClientRect()
     if (event.clientY > list.bottom - 35) items.current.scrollBy(0, 26)
     if (event.clientY < list.top + 35) items.current.scrollBy(0, -26)
   }
 
-  function dropBlock(event, id) {
-    if (dragging.current === null) return
+  function dropBlock(event, blockId, pageId) {
+    const source = dragging.current
+    if (!source || (pageId !== undefined && source.pageId === undefined)) return
     event.preventDefault()
     event.stopPropagation()
     const slot = event.currentTarget.getBoundingClientRect()
-    onMove(dragging.current, id, event.clientY < slot.top + slot.height / 2 ? 'before' : 'after')
+    const position = event.clientY < slot.top + slot.height / 2 ? 'before' : 'after'
+    if (source.pageId === undefined) onMove(source.blockId, blockId, position)
+    else onMovePage(source.pageId, blockId, pageId, position)
     endDrag()
   }
 
@@ -138,10 +149,10 @@ export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, o
             const label = isGroup ? block.label : `page ${start}`
             return (
               <section key={block.id} aria-label={isGroup ? block.label : undefined}
-                className={`page-block${count ? ' marked' : ''}${drop?.id === block.id ? ` drop-${drop.position}` : ''}`}
+                className={`page-block${count ? ' marked' : ''}${drop?.blockId === block.id && drop.pageId === undefined ? ` drop-${drop.position}` : ''}`}
                 onDragOver={(event) => dragOver(event, block.id)} onDrop={(event) => dropBlock(event, block.id)}
                 onDragLeave={(event) => {
-                  if (!event.currentTarget.contains(event.relatedTarget)) setDrop((item) => item?.id === block.id ? null : item)
+                  if (!event.currentTarget.contains(event.relatedTarget)) setDrop((item) => item?.blockId === block.id ? null : item)
                 }}
                 onDragEnd={endDrag}>
                 <div className={isGroup ? `group-heading${isActive ? ' active' : ''}` : 'single-selection'}
@@ -162,12 +173,14 @@ export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, o
                   )}
                 </div>
                 {(!isGroup || !folded) && block.pages.map((page, index) => (
-                  <button key={page.id} type="button" className={`thumbnail-button${page.id === activeId ? ' active' : ''}${marked.has(page.id) ? ' marked' : ''}`}
+                  <button key={page.id} type="button" className={`thumbnail-button${page.id === activeId ? ' active' : ''}${marked.has(page.id) ? ' marked' : ''}${drop?.pageId === page.id ? ` drop-${drop.position}` : ''}`}
                     ref={page.id === activeId ? active : null} aria-current={page.id === activeId ? 'page' : undefined}
                     aria-pressed={marked.has(page.id)}
                     aria-label={`Page ${start + index}, ${page.source.file.name}, original page ${page.number}`}
-                    draggable={!isGroup && !busy}
-                    onDragStart={(event) => dragStart(event, block.id)}
+                    draggable={!busy}
+                    onDragStart={(event) => dragStart(event, block.id, page.id)}
+                    onDragOver={isGroup ? (event) => dragOver(event, block.id, page.id) : undefined}
+                    onDrop={isGroup ? (event) => dropBlock(event, block.id, page.id) : undefined}
                     onClick={(event) => onChoose(page.id, event)}>
                     <Thumbnail page={page} />
                     <span className="thumbnail-caption"><strong>{start + index}</strong><span title={page.source.file.name}>{page.source.file.name}</span></span>
@@ -184,7 +197,8 @@ export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, o
   )
 }
 
-function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom, active, selected, grid, placing, busy, onSelect, onPlace, onCancel, onZoomReadout, onReady }) {
+function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom, active, selected, grid, placing, busy,
+  onSelect, onPlace, onCancel, onZoomReadout, onReady, showAnnotations, onEditAnnotation }) {
   const canvasHost = useRef(null)
   const [complete, setComplete] = useState(null)
   const loaded = usePage(page)
@@ -214,10 +228,10 @@ function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom,
     const draw = renderPage(pdfPage, page, viewport, grid ? 1_500_000 : undefined)
     let current = true
     draw.ready.then(
-      (canvas) => {
+      ({ canvas, regions }) => {
         if (!current) return
         target.replaceChildren(canvas)
-        setComplete({ page, pdfPage, scale, viewport })
+        setComplete({ page, pdfPage, scale, viewport, regions })
       },
       () => { if (current) setComplete({ page, pdfPage, scale, error: true }) },
     )
@@ -234,12 +248,15 @@ function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom,
   }
 
   const placingHere = placing && active && ready
+  const placementLabel = placing === 'text' ? 'Place text on this page'
+    : placing?.moving ? 'Move annotation on this page' : 'Place signature on this page'
   return (
     <div className={`${grid ? 'grid-page' : 'single-preview'}${active ? ' active' : ''}${selected ? ' marked' : ''}`}
       aria-busy={!ready && !error} style={placeholderHeight && !ready ? { minHeight: placeholderHeight } : undefined}>
+      <div className="annotation-surface">
       <div ref={canvasHost} className={`page-canvas${placingHere ? ' placing' : ''}${ready ? '' : ' pending'}`}
         role="button"
-        aria-label={placingHere ? 'Place text on this page' : grid ? `View page ${pageNumber}` : `Preview of page ${pageNumber}`}
+        aria-label={placingHere ? placementLabel : grid ? `View page ${pageNumber}` : `Preview of page ${pageNumber}`}
         aria-current={active ? 'page' : undefined}
         aria-hidden={!ready}
         aria-disabled={busy || undefined}
@@ -261,6 +278,17 @@ function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom,
             else onSelect(page.id, event)
           }
         }} />
+        {ready && showAnnotations && !placing && !busy && complete.regions.map(({ kind, index, x, y, angle, width, height }) => {
+          const label = kind === 'text' ? `Edit text: ${page.text[index].value}` : `Edit signature ${index + 1}`
+          return <button key={`${kind}-${index}`} type="button" className="annotation-hit" aria-label={label} title={label}
+            style={{ left: x, top: y, width: Math.max(width, 14), height: Math.max(height, 14),
+              transform: `rotate(${angle}deg)${kind === 'text' ? ' translateY(-85%)' : ''}` }}
+            onClick={(event) => {
+              if (event.shiftKey || event.ctrlKey || event.metaKey) onSelect(page.id, event)
+              else onEditAnnotation(page, kind, index)
+            }} />
+        })}
+      </div>
       {grid && <span aria-hidden="true" className="grid-page-number">{pageNumber}</span>}
       {!ready && <p className="render-status" role="status">{error ? 'This page could not be previewed.' : 'Rendering page…'}</p>}
     </div>
@@ -352,7 +380,7 @@ function ContinuousPages({ view, bounds, pages, pageIndex, marked, layout, cellW
   )
 }
 
-export function Viewer({ pages, pageIndex, marked, layout, scrollMode, navigation, onVisiblePage, onPageTurn, onChoose, ...preview }) {
+export function Viewer({ pages, pageIndex, marked, layout, scrollMode, wheelThreshold, navigation, onVisiblePage, onPageTurn, onChoose, ...preview }) {
   const view = useRef(null)
   const touchStart = useRef(null)
   const [bounds, setBounds] = useState({ width: 0, height: 0 })
@@ -378,31 +406,17 @@ export function Viewer({ pages, pageIndex, marked, layout, scrollMode, navigatio
   useEffect(() => {
     if (!pageTurns) return
     const element = view.current
-    let previousTime = -Infinity
-    let previousDirection = 0
-    let distance = 0
-    let turned = false
+    const gesture = { lastEvent: -Infinity, lastTurn: -Infinity, direction: 0, distance: 0 }
     function wheel(event) {
       if (event.ctrlKey || event.shiftKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
       event.preventDefault()
-      const direction = Math.sign(event.deltaY)
-      if (event.timeStamp - previousTime > 180 || direction !== previousDirection) {
-        distance = 0
-        turned = false
-      }
-      previousTime = event.timeStamp
-      previousDirection = direction
-      if (turned) return
       const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1
-      distance += Math.abs(event.deltaY) * scale
-      if (distance >= 40) {
-        turned = true
-        turnFromWheel(direction)
-      }
+      const direction = wheelPageTurn(gesture, event.deltaY * scale, event.timeStamp, wheelThreshold)
+      if (direction) turnFromWheel(direction)
     }
     element.addEventListener('wheel', wheel, { passive: false })
     return () => element.removeEventListener('wheel', wheel)
-  }, [pageTurns])
+  }, [pageTurns, wheelThreshold])
 
   const cellWidth = Math.max(75, (bounds.width - 28 - (columns - 1) * 12) / columns)
   const cellHeight = Math.max(90, (bounds.height - 28 - (rows - 1) * 12) / rows)

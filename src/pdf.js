@@ -1,4 +1,5 @@
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { signatureOrigin } from './annotations'
 
 const supportFiles = new URL(
   import.meta.env.DEV ? './node_modules/pdfjs-dist/' : './pdfjs/',
@@ -60,6 +61,12 @@ export async function exportPdf(pages, importedSources) {
   }
 
   const font = pages.some((page) => page.text.length) ? await output.embedFont(StandardFonts.Helvetica) : null
+  const signatureImages = new Map()
+  for (const page of pages) {
+    for (const signature of page.signatures ?? []) {
+      if (!signatureImages.has(signature.png)) signatureImages.set(signature.png, await output.embedPng(signature.png))
+    }
+  }
   pages.forEach((page, index) => {
     const outputPage = output.getPage(index)
     if (page.turns) {
@@ -67,6 +74,11 @@ export async function exportPdf(pages, importedSources) {
     }
     for (const { value, x, y, size, angle } of page.text) {
       outputPage.drawText(value, { x, y, size, rotate: degrees(angle), font })
+    }
+    for (const signature of page.signatures ?? []) {
+      outputPage.drawImage(signatureImages.get(signature.png), {
+        ...signatureOrigin(signature), rotate: degrees(signature.angle),
+      })
     }
   })
   return output.save()

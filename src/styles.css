@@ -72,6 +72,8 @@ a { color: inherit; }
 .group-label small { margin-left: auto; color: var(--muted); font-size: 10px; font-weight: 500; }
 .thumbnail-button { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 60px; padding: 3px 5px 3px 25px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--ink); text-align: left; }
 .thumbnail-button[draggable="true"] { cursor: grab; }
+.thumbnail-button.drop-before { border-top: 2px solid var(--accent); }
+.thumbnail-button.drop-after { border-bottom: 2px solid var(--accent); }
 .thumbnail-button:hover { background: #eaf0fb; }
 .thumbnail-button.marked { background: #eee9ff; box-shadow: inset 3px 0 #8a76dc; }
 .thumbnail-button.active { background: #e7e3ff; border-color: #bdb1fa; }
@@ -108,6 +110,9 @@ a { color: inherit; }
 .page-canvas { box-shadow: 0 3px 15px #24345540; background: white; line-height: 0; }
 .page-canvas:empty { display: none; }
 .page-canvas canvas { display: block; }
+.annotation-surface { position: relative; width: max-content; }
+.annotation-hit { position: absolute; transform-origin: 0 0; padding: 0; border: 1px dashed transparent; border-radius: 2px; background: transparent; }
+.annotation-hit:hover, .annotation-hit:focus-visible { border-color: var(--accent); background: #8061d41a; }
 .page-canvas.pending { opacity: .45; }
 .page-canvas.placing { outline: 2px solid var(--accent); outline-offset: 2px; cursor: crosshair; }
 .render-status { position: absolute; top: 50%; left: 50%; margin: 0; transform: translate(-50%, -50%); color: #3c4b6b; background: #f8faff; border: 1px solid var(--line); border-radius: 7px; padding: 9px 13px; white-space: nowrap; }
@@ -149,7 +154,15 @@ dialog li + li { margin-top: 8px; }
 dialog label { display: block; margin: 14px 0 4px; }
 dialog input { display: block; width: 100%; padding: 7px 9px; border: 1px solid #b5c0d4; border-radius: 5px; background: #fbfcff; color: var(--ink); }
 dialog input[type="number"] { width: 85px; }
-.dialog-actions { display: flex; gap: 8px; justify-content: end; margin-top: 15px; }
+.dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; margin-top: 15px; }
+.signature-modes { display: flex; gap: 5px; margin-top: 12px; }
+.signature-modes button[aria-pressed="true"] { background: var(--accent-light); border-color: #a799e8; color: var(--accent); }
+.signature-draw { margin-top: 10px; }
+.signature-canvas { display: block; width: 100%; height: 130px; border: 1px dashed #aeb9d2; border-radius: 6px; background: #fbfcff; touch-action: none; }
+.signature-draw button { margin-top: 7px; }
+.signature-preview, .typed-signature-preview { display: block; max-width: 100%; max-height: 120px; margin-top: 10px; }
+.typed-signature-preview { font: 32px/1.4 "Segoe Script", "Apple Chancery", "Brush Script MT", cursive; overflow-wrap: anywhere; overflow: auto; }
+.settings-select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 5px; background: #fbfcff; }
 .view-settings { border: 0; padding: 0; margin: 14px 0 0; }
 .view-settings legend { font-weight: 650; }
 .view-settings label { display: flex; align-items: flex-start; gap: 9px; padding: 8px; margin: 6px 0 0; border-radius: 5px; cursor: pointer; }

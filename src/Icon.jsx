@@ -17,6 +17,7 @@ const paths = {
   undo: 'm8 4-5 5 5 5M3 9h11a5 5 0 0 1 0 10h-3',
   redo: 'm16 4 5 5-5 5m5-5H10a5 5 0 0 0 0 10h3',
   text: 'M5 7V5h14v2m-7-2v14m-3 0h6',
+  signature: 'M4 18c4.5-7.5 8-13 10-12 1.5 1-3 8-2 9s3-3 4-2-1 3 1 3h4M3 21h18',
   trash: 'M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7',
   fitPage: 'M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5M9 7h6v10H9z',
   fitWidth: 'M4 5v14M20 5v14M7 12h10m-7-3-3 3 3 3m4-6 3 3-3 3',
