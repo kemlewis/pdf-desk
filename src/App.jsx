@@ -4,10 +4,11 @@ import { Inspector, MAX_ZOOM, MIN_ZOOM, Viewer } from './Workspace'
 import { ViewPicker } from './ViewPicker'
 import { SignatureDialog } from './SignatureDialog'
 import { CertificateDialog } from './CertificateDialog'
+import { VerificationDialog } from './VerificationDialog'
 import { createHistory, recordEdit, stepHistory } from './history'
 import { groupSelectedPages, movePageBetweenBlocks, pageRange } from './selection'
 import { decodeRecovery, encodeRecovery, openRecoveryStore, readRecoveryPreference, writeRecoveryPreference } from './recovery'
-import { EncryptedPdfError, ExistingSignatureError, exportPdf, normalizeRotation, openPdf, supportsText } from './pdf'
+import { EncryptedPdfError, ExistingSignatureError, exportPdf, normalizeRotation, openPdf } from './pdf'
 import { signPdf, SigningCertificateError } from './sign-pdf'
 
 const tools = ['Organize', 'View', 'Annotate']
@@ -74,16 +75,13 @@ export function App() {
   const [placing, setPlacing] = useState(false)
   const [point, setPoint] = useState(null)
   const [signatureEdit, setSignatureEdit] = useState(null)
-  const [textError, setTextError] = useState('')
-  const [placingBusy, setPlacingBusy] = useState(false)
+  const [verifyFile, setVerifyFile] = useState(null)
   const input = useRef(null)
   const helpDialog = useRef(null)
   const settingsDialog = useRef(null)
-  const textDialog = useRef(null)
   const signatureDialog = useRef(null)
   const certificateDialog = useRef(null)
-  const draft = useRef(null)
-  const draftSize = useRef(null)
+  const verificationDialog = useRef(null)
   const importMode = useRef('open')
   const openSources = useRef(new Set())
   const nextId = useRef(1)
@@ -207,8 +205,8 @@ export function App() {
   }, [past, sources, future])
 
   const changeHistory = useCallback((direction) => {
-    if (operation.current || helpDialog.current?.open || settingsDialog.current?.open || textDialog.current?.open ||
-        signatureDialog.current?.open || certificateDialog.current?.open) return
+    if (operation.current || helpDialog.current?.open || settingsDialog.current?.open || point ||
+        signatureDialog.current?.open || certificateDialog.current?.open || verificationDialog.current?.open) return
     const next = stepHistory(history, direction)
     if (next === history) return
     const undoing = direction === 'undo'
@@ -218,7 +216,7 @@ export function App() {
     setMarked(new Set())
     rangeAnchor.current = null
     setStatus({ message: `${undoing ? 'Undid' : 'Redid'} ${label}.` })
-  }, [history])
+  }, [history, point])
 
   useEffect(() => {
     function handleShortcut(event) {
@@ -227,8 +225,8 @@ export function App() {
           (event.target.isContentEditable || event.target.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select'))) return
       const key = event.key.toLowerCase()
       if (key !== 'z' && key !== 'y') return
-      if (operation.current || helpDialog.current?.open || settingsDialog.current?.open || textDialog.current?.open ||
-          signatureDialog.current?.open || certificateDialog.current?.open) return
+      if (operation.current || helpDialog.current?.open || settingsDialog.current?.open || point ||
+          signatureDialog.current?.open || certificateDialog.current?.open || verificationDialog.current?.open) return
       const redo = key === 'y' || event.shiftKey
       if (redo ? !future.length : !past.length) return
       event.preventDefault()
@@ -236,7 +234,7 @@ export function App() {
     }
     window.addEventListener('keydown', handleShortcut)
     return () => window.removeEventListener('keydown', handleShortcut)
-  }, [changeHistory, past.length, future.length])
+  }, [changeHistory, past.length, future.length, point])
 
   function edit(label, changes) {
     setHistory((previous) => recordEdit(previous, label, changes))
@@ -247,8 +245,8 @@ export function App() {
   }
 
   const showVisiblePage = useCallback((id) => {
-    if (operation.current || settingsDialog.current?.open || textDialog.current?.open ||
-        signatureDialog.current?.open || certificateDialog.current?.open) return
+    if (operation.current || settingsDialog.current?.open ||
+        signatureDialog.current?.open || certificateDialog.current?.open || verificationDialog.current?.open) return
     setHistory((previous) => previous.current.activeId === id
       ? previous
       : { ...previous, current: { ...previous.current, activeId: id } })
@@ -259,6 +257,7 @@ export function App() {
     rangeAnchor.current ??= activeId ?? id
     setHistory((previous) => ({ ...previous, current: { ...previous.current, activeId: id } }))
     setPlacing(false)
+    setPoint(null)
   }
 
   function jumpToPage(id) {
@@ -547,23 +546,19 @@ export function App() {
 
   function startText() {
     const enabling = placing !== 'text'
+    setPoint(null)
     setPlacing(enabling ? 'text' : false)
     if (enabling) announce('Click the page to place text, or press Enter to use the upper left.')
   }
 
-  function openText(position, annotation) {
+  function openText(position) {
     setPlacing(false)
     setPoint(position)
-    setTextError('')
-    draft.current.value = annotation?.value ?? ''
-    draftSize.current.value = annotation?.size ?? 18
-    textDialog.current.showModal()
-    draft.current.focus()
   }
 
   function editAnnotation(item, kind, index) {
     viewPage(item.id)
-    if (kind === 'text') openText({ ...item.text[index], id: item.id, index }, item.text[index])
+    if (kind === 'text') openText({ ...item.text[index], id: item.id, index })
     else setSignatureEdit({ id: item.id, index, annotation: item.signatures[index] })
   }
 
@@ -614,25 +609,13 @@ export function App() {
     }
   }
 
-  async function saveText(event) {
-    event.preventDefault()
-    if (placingBusy) return
-    const value = draft.current.value.trim()
-    const size = Number(new FormData(event.currentTarget).get('size'))
-    setPlacingBusy(true)
-    try {
-      if (!value || !await supportsText(value)) {
-        setTextError(value ? 'Use characters supported by the built-in Helvetica font.' : 'Enter some text.')
-        return
-      }
-      if (!textDialog.current.open || !point) return
-      const { id, index, x, y, angle } = point
+  function saveText({ value, size }) {
+    const { id, index, x, y, angle } = point
+    if (point.value !== value || point.size !== size) {
       changeAnnotation(id, 'text', index, index === undefined ? 'text placement' : 'text edit', { x, y, angle, size, value })
-      textDialog.current.close()
       announce(index === undefined ? 'Text added.' : 'Text updated.')
-    } finally {
-      setPlacingBusy(false)
     }
+    setPoint(null)
   }
 
   function stepZoom(direction) {
@@ -644,14 +627,14 @@ export function App() {
   return (
     <main className="app"
       onDragOver={(event) => {
-        if (!event.dataTransfer.types.includes('Files') || signatureDialog.current?.open || certificateDialog.current?.open) return
+        if (!event.dataTransfer.types.includes('Files') || signatureDialog.current?.open || certificateDialog.current?.open || verificationDialog.current?.open) return
         event.preventDefault()
         event.dataTransfer.dropEffect = busy ? 'none' : 'copy'
         setFileOver(!busy)
       }}
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFileOver(false) }}
       onDrop={(event) => {
-        if (!event.dataTransfer.types.includes('Files') || signatureDialog.current?.open || certificateDialog.current?.open) return
+        if (!event.dataTransfer.types.includes('Files') || signatureDialog.current?.open || certificateDialog.current?.open || verificationDialog.current?.open) return
         event.preventDefault()
         setFileOver(false)
         importFiles([...event.dataTransfer.files], page ? 'merge' : 'open')
@@ -666,20 +649,20 @@ export function App() {
         <a className="brand" href="./" aria-label="PDF Desk"><img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="31" height="31" /><span>PDF Desk</span></a>
         <nav aria-label="Tool groups" className="tool-tabs">
           {tools.map((item) => (
-            <button key={item} type="button" aria-pressed={item === tool} onClick={() => { setTool(item); setPlacing(false) }}>{item}</button>
+            <button key={item} type="button" aria-pressed={item === tool} onClick={() => { setTool(item); setPlacing(false); setPoint(null) }}>{item}</button>
           ))}
         </nav>
         <div className="file-title">{page ? page.source.file.name : 'Untitled document'}</div>
         <div className="title-actions">
           <div className="history-actions" role="group" aria-label="Edit history">
             <button className="title-tool" type="button" aria-label="Undo" title="Undo (Ctrl or ⌘ + Z)"
-              aria-keyshortcuts="Control+Z Meta+Z" disabled={busy || !past.length} onClick={() => changeHistory('undo')}><Icon name="undo" /></button>
+              aria-keyshortcuts="Control+Z Meta+Z" disabled={busy || !!point || !past.length} onClick={() => changeHistory('undo')}><Icon name="undo" /></button>
             <button className="title-tool" type="button" aria-label="Redo" title="Redo (Ctrl + Y or ⌘ + Shift + Z)"
-              aria-keyshortcuts="Control+Y Control+Shift+Z Meta+Shift+Z" disabled={busy || !future.length} onClick={() => changeHistory('redo')}><Icon name="redo" /></button>
+              aria-keyshortcuts="Control+Y Control+Shift+Z Meta+Shift+Z" disabled={busy || !!point || !future.length} onClick={() => changeHistory('redo')}><Icon name="redo" /></button>
           </div>
           <span className="privacy"><Icon name="lock" size={14} /> <span>Local only</span></span>
           <button className="title-tool" type="button" aria-label="Help" title="Help" onClick={() => helpDialog.current.showModal()}><Icon name="help" /></button>
-          <button className="button export" type="button" disabled={disabled} aria-label="Export PDF" title="Export PDF" onClick={exportDocument}><Icon name="export" /> <span>Export</span></button>
+          <button className="button export" type="button" disabled={disabled || !!point} aria-label="Export PDF" title="Export PDF" onClick={exportDocument}><Icon name="export" /> <span>Export</span></button>
         </div>
       </header>
 
@@ -721,8 +704,9 @@ export function App() {
           )}
           {tool === 'Annotate' && <>
             <Command icon="text" disabled={disabled || !previewReady} pressed={placing === 'text'} onClick={startText}>Add text</Command>
-            <Command icon="signature" disabled={disabled || !previewReady} onClick={() => { setPlacing(false); setSignatureEdit({}) }}>Add signature</Command>
-            <Command icon="lock" disabled={disabled} onClick={() => { setPlacing(false); certificateDialog.current.showModal() }}>Sign and export</Command>
+            <Command icon="signature" disabled={disabled || !previewReady || !!point} onClick={() => { setPlacing(false); setSignatureEdit({}) }}>Add signature</Command>
+            <Command icon="lock" disabled={disabled || !!point} onClick={() => { setPlacing(false); certificateDialog.current.showModal() }}>Sign and export</Command>
+            <Command icon="check" disabled={disabled || !!point} onClick={() => { setPlacing(false); setVerifyFile(page.source.file) }}>Verify signatures</Command>
           </>}
         </div>
       </div>
@@ -734,6 +718,9 @@ export function App() {
         <Viewer pages={pages} pageIndex={pageIndex} marked={marked} layout={layout} zoom={zoom} placing={placing} busy={busy}
           scrollMode={scrollMode} wheelThreshold={sensitivities[sensitivity]} navigation={navigation}
           onVisiblePage={showVisiblePage} onPageTurn={turnPage} showAnnotations={tool === 'Annotate'} onEditAnnotation={editAnnotation}
+          textEditor={point} onSaveText={saveText} onCloseText={() => setPoint(null)}
+          onMoveText={() => { moveAnnotation(point.id, 'text', point.index); setPoint(null) }}
+          onDeleteText={() => { deleteAnnotation(point.id, 'text', point.index); setPoint(null) }}
           onChoose={() => chooser('open')} onSelect={choosePage} onPlace={placeAnnotation} onCancel={() => setPlacing(false)}
           onZoomReadout={setZoomReadout} onReady={setPreviewReady} />
         {fileOver && <div className="drop-overlay"><Icon name="upload" size={28} /> Drop PDFs here</div>}
@@ -831,8 +818,9 @@ export function App() {
           <li><strong>Merge PDFs</strong> appends files. <strong>Insert PDF</strong> places all its pages after the current page.</li>
           <li>Click a page and then Shift-click another to select the range in either view. Ctrl-click or Command-click toggles one page. Choose <strong>Group</strong> to move the selection as a block.</li>
           <li>Drag individual thumbnails within or between groups. Drag a group by its header to move it as a block.</li>
-          <li>In <strong>Annotate</strong>, add text or a signature. Click a placed annotation to edit, move, or delete it.</li>
+          <li>Choose <strong>Annotate → Add text</strong> and click a page to type directly into a text box. Click added text or a visible signature to edit, move, or delete it.</li>
           <li>Choose <strong>Annotate → Sign and export</strong> to apply a digital signature with a .p12 or .pfx certificate. The certificate stays outside reload recovery.</li>
+          <li>Choose <strong>Annotate → Verify signatures</strong> to check the digital signatures on the original PDF for the selected page.</li>
           <li>Use <strong>View</strong> at the bottom to choose a page grid or turn on Pagination in View settings. The zoom menu controls fit and magnification.</li>
           <li>Use <strong>Page turns</strong> in the bottom bar to flip pages while scrolling. Reload recovery saves a local copy of the workspace for this tab.</li>
           <li>Undo or redo up to 100 recent edits from the title bar. Opening a new PDF starts a new editing history.</li>
@@ -841,31 +829,12 @@ export function App() {
         <p>Use unencrypted PDFs. Combining pages can affect interactive forms, and editing can invalidate signatures.</p>
         <p className="help-links"><a href="https://github.com/kemlewis/pdf-desk">Source on GitHub</a><a href="./LICENSE.txt">MIT License</a></p>
       </dialog>
-      <dialog ref={textDialog} onClose={() => setPoint(null)}>
-        <form onSubmit={saveText}>
-          <div className="dialog-heading"><h2>{point?.index === undefined ? 'Add text' : 'Edit text'}</h2><button className="small-icon" type="button"
-            aria-label="Cancel adding text" onClick={() => textDialog.current.close()}><Icon name="close" /></button></div>
-          <label htmlFor="annotation-text">Text</label><input ref={draft} id="annotation-text" maxLength={160} required autoComplete="off" />
-          <label htmlFor="annotation-size">Size (pt)</label>
-          <input ref={draftSize} id="annotation-size" name="size" type="number" min={6} max={96} defaultValue={18} required />
-          {textError && <p className="error" role="alert">{textError}</p>}
-          <div className="dialog-actions">
-            {point?.index !== undefined && <>
-              <button className="button neutral" type="button" disabled={placingBusy}
-                onClick={() => { moveAnnotation(point.id, 'text', point.index); textDialog.current.close() }}>Move</button>
-              <button className="button neutral" type="button" disabled={placingBusy}
-                onClick={() => { deleteAnnotation(point.id, 'text', point.index); textDialog.current.close() }}>Delete</button>
-            </>}
-            <button className="button neutral" type="button" onClick={() => textDialog.current.close()}>Cancel</button>
-            <button className="button primary" type="submit" disabled={placingBusy}>{point?.index === undefined ? 'Place text' : 'Save text'}</button>
-          </div>
-        </form>
-      </dialog>
       {signatureEdit && <SignatureDialog dialogRef={signatureDialog} annotation={signatureEdit.annotation} onSave={saveSignature}
         onMove={() => moveAnnotation(signatureEdit.id, 'signature', signatureEdit.index)}
         onDelete={() => deleteAnnotation(signatureEdit.id, 'signature', signatureEdit.index)}
         onClose={() => setSignatureEdit(null)} />}
       <CertificateDialog dialogRef={certificateDialog} onSign={signAndExport} />
+      {verifyFile && <VerificationDialog dialogRef={verificationDialog} file={verifyFile} onClose={() => setVerifyFile(null)} />}
     </main>
   )
 }

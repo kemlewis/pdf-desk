@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Icon } from './Icon'
+import { TextEditor } from './TextEditor'
 import { pageViewport, renderPage } from './render-page'
 import { firstVisibleRow } from './visible-row'
 import { wheelPageTurn } from './page-turn'
@@ -198,11 +199,14 @@ export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, o
 }
 
 function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom, active, selected, grid, placing, busy,
-  onSelect, onPlace, onCancel, onZoomReadout, onReady, showAnnotations, onEditAnnotation }) {
+  onSelect, onPlace, onCancel, onZoomReadout, onReady, showAnnotations, onEditAnnotation,
+  textEditor, onSaveText, onCloseText, onMoveText, onDeleteText }) {
   const canvasHost = useRef(null)
   const [complete, setComplete] = useState(null)
   const loaded = usePage(page)
   const pdfPage = loaded?.pdfPage
+  const editing = showAnnotations && textEditor?.id === page.id ? textEditor : null
+  const editingIndex = editing?.index
   const base = pdfPage ? pageViewport(pdfPage, page.turns, ACTUAL_SIZE) : null
   let scale = ACTUAL_SIZE
   if (base && typeof zoom === 'number') scale = ACTUAL_SIZE * zoom / 100
@@ -225,7 +229,7 @@ function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom,
     if (!pdfPage || !canRender) return
     const target = canvasHost.current
     const viewport = pageViewport(pdfPage, page.turns, scale)
-    const draw = renderPage(pdfPage, page, viewport, grid ? 1_500_000 : undefined)
+    const draw = renderPage(pdfPage, page, viewport, grid ? 1_500_000 : undefined, editingIndex)
     let current = true
     draw.ready.then(
       ({ canvas, regions }) => {
@@ -239,11 +243,17 @@ function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom,
       current = false
       draw.cancel()
     }
-  }, [page, pdfPage, scale, canRender, grid])
+  }, [page, pdfPage, scale, canRender, grid, editingIndex])
 
   function pick(horizontal, vertical) {
     const { viewport } = complete
-    const [x, y] = viewport.convertToPdfPoint(horizontal * viewport.width, vertical * viewport.height)
+    let left = horizontal * viewport.width
+    let top = vertical * viewport.height
+    if (placing === 'text') {
+      left = Math.max(0, Math.min(left, viewport.width - 100))
+      top = Math.min(top + 18 * viewport.scale * pdfPage.userUnit * .85, viewport.height - 25)
+    }
+    const [x, y] = viewport.convertToPdfPoint(left, top)
     onPlace({ id: page.id, x, y, angle: viewport.rotation })
   }
 
@@ -278,16 +288,19 @@ function PreviewPage({ page, pageNumber, width, height, placeholderHeight, zoom,
             else onSelect(page.id, event)
           }
         }} />
-        {ready && showAnnotations && !placing && !busy && complete.regions.map(({ kind, index, x, y, angle, width, height }) => {
+        {ready && showAnnotations && !placing && !busy && !editing && complete.regions.map(({ kind, index, x, y, angle, width, height, baseline }) => {
           const label = kind === 'text' ? `Edit text: ${page.text[index].value}` : `Edit signature ${index + 1}`
           return <button key={`${kind}-${index}`} type="button" className="annotation-hit" aria-label={label} title={label}
             style={{ left: x, top: y, width: Math.max(width, 14), height: Math.max(height, 14),
-              transform: `rotate(${angle}deg)${kind === 'text' ? ' translateY(-85%)' : ''}` }}
+              transform: `rotate(${angle}deg)${kind === 'text' ? ` translateY(-${baseline}px)` : ''}` }}
             onClick={(event) => {
               if (event.shiftKey || event.ctrlKey || event.metaKey) onSelect(page.id, event)
               else onEditAnnotation(page, kind, index)
             }} />
         })}
+        {editing && complete?.viewport && <TextEditor key={editing.index ?? 'new'} annotation={editing}
+          viewport={complete.viewport} points={complete.viewport.scale * pdfPage.userUnit}
+          onSave={onSaveText} onClose={onCloseText} onMove={onMoveText} onDelete={onDeleteText} />}
       </div>
       {grid && <span aria-hidden="true" className="grid-page-number">{pageNumber}</span>}
       {!ready && <p className="render-status" role="status">{error ? 'This page could not be previewed.' : 'Rendering page…'}</p>}
@@ -408,7 +421,7 @@ export function Viewer({ pages, pageIndex, marked, layout, scrollMode, wheelThre
     const element = view.current
     const gesture = { lastEvent: -Infinity, lastTurn: -Infinity, direction: 0, distance: 0 }
     function wheel(event) {
-      if (event.ctrlKey || event.shiftKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
+      if (event.target.closest('.inline-text-editor') || event.ctrlKey || event.shiftKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
       event.preventDefault()
       const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1
       const direction = wheelPageTurn(gesture, event.deltaY * scale, event.timeStamp, wheelThreshold)
@@ -425,12 +438,12 @@ export function Viewer({ pages, pageIndex, marked, layout, scrollMode, wheelThre
     <section ref={view} className={`viewer${page ? '' : ' empty-viewer'}${continuous && page ? ' continuous-view' : ''}${pageTurns ? ' page-turn-view' : ''}`}
       aria-label="Document view" tabIndex={page ? 0 : undefined}
       onKeyDown={(event) => {
-        if (!pageTurns || !['PageUp', 'PageDown'].includes(event.key)) return
+        if (!pageTurns || event.target.closest('.inline-text-editor') || !['PageUp', 'PageDown'].includes(event.key)) return
         event.preventDefault()
         onPageTurn(event.key === 'PageDown' ? 1 : -1)
       }}
       onTouchStart={(event) => {
-        touchStart.current = pageTurns && event.touches.length === 1
+        touchStart.current = pageTurns && !event.target.closest('.inline-text-editor') && event.touches.length === 1
           ? { x: event.touches[0].clientX, y: event.touches[0].clientY }
           : null
       }}

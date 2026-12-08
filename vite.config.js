@@ -24,6 +24,8 @@ export default defineConfig({
       await cp('node_modules/react/LICENSE', `${dir}/REACT-LICENSE.txt`)
       await cp('node_modules/signature_pad/LICENSE', `${dir}/SIGNATURE-PAD-LICENSE.txt`)
       await cp('node_modules/@libpdf/core/LICENSE.md', `${dir}/LIBPDF-LICENSE.txt`)
+      await cp('node_modules/pkijs/LICENSE', `${dir}/PKIJS-LICENSE.txt`)
+      await cp('node_modules/asn1js/LICENSE', `${dir}/ASN1JS-LICENSE.txt`)
       await cp('node_modules/pdfjs-dist/LICENSE', `${dir}/LIBPDF-FONTBOX-LICENSE.txt`)
       await cp('node_modules/@tanstack/react-virtual/LICENSE', `${dir}/TANSTACK-REACT-VIRTUAL-LICENSE.txt`)
       await cp('node_modules/@tanstack/virtual-core/LICENSE', `${dir}/TANSTACK-VIRTUAL-CORE-LICENSE.txt`)

@@ -1,5 +1,5 @@
 import { normalizeRotation } from './pdf'
-import { sizeForSignature } from './annotations'
+import { sizeForSignature, textLineSpacing } from './annotations'
 
 const signatureImages = new WeakMap()
 
@@ -16,7 +16,7 @@ export function pageViewport(pdfPage, turns, scale) {
   return pdfPage.getViewport({ scale, rotation: normalizeRotation(pdfPage.rotate + turns) })
 }
 
-export function renderPage(pdfPage, page, viewport, maxPixels = 8_000_000) {
+export function renderPage(pdfPage, page, viewport, maxPixels = 8_000_000, editingText) {
   const density = Math.min(
     window.devicePixelRatio || 1,
     2,
@@ -50,8 +50,12 @@ export function renderPage(pdfPage, page, viewport, maxPixels = 8_000_000) {
       const size = annotation.size * points
       context.fillStyle = '#000'
       context.font = `${size}px Arial, sans-serif`
-      context.fillText(annotation.value, 0, 0)
-      return { kind: 'text', index, width: context.measureText(annotation.value).width, height: size * 1.25 }
+      const lines = annotation.value.split('\n')
+      if (index !== editingText) {
+        lines.forEach((line, row) => context.fillText(line, 0, row * size * textLineSpacing))
+      }
+      return { kind: 'text', index, width: Math.max(...lines.map((line) => context.measureText(line).width)),
+        height: size * (1.25 + (lines.length - 1) * textLineSpacing), baseline: size * .85 }
     }))
     for (const [index, signature] of (page.signatures ?? []).entries()) {
       const image = await loadSignature(signature)

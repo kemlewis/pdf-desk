@@ -1,3 +1,5 @@
+export const textLineSpacing = 1.2
+
 export function signatureOrigin({ x, y, width, aspect, angle }) {
   const radians = angle * Math.PI / 180
   const height = width * aspect

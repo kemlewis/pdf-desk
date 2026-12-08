@@ -1,5 +1,5 @@
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { signatureOrigin } from './annotations'
+import { signatureOrigin, textLineSpacing } from './annotations'
 
 const supportFiles = new URL(
   import.meta.env.DEV ? './node_modules/pdfjs-dist/' : './pdfjs/',
@@ -89,7 +89,7 @@ export async function exportPdf(pages, importedSources, { signing = false } = {}
       outputPage.setRotation(degrees(normalizeRotation(outputPage.getRotation().angle + page.turns)))
     }
     for (const { value, x, y, size, angle } of page.text) {
-      outputPage.drawText(value, { x, y, size, rotate: degrees(angle), font })
+      outputPage.drawText(value, { x, y, size, lineHeight: size * textLineSpacing, rotate: degrees(angle), font })
     }
     for (const signature of page.signatures ?? []) {
       outputPage.drawImage(signatureImages.get(signature.png), {
@@ -105,7 +105,7 @@ export async function supportsText(value) {
   const document = await PDFDocument.create()
   const font = await document.embedFont(StandardFonts.Helvetica)
   try {
-    font.encodeText(value)
+    for (const line of value.split('\n')) font.encodeText(line)
     return true
   } catch {
     return false

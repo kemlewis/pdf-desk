@@ -6,11 +6,15 @@ The document viewer scrolls continuously and renders nearby pages as needed. Tur
 
 ### Add text and signatures
 
-In **Annotate**, choose **Add text** or **Add signature**. Type or draw a signature, or choose a PNG, JPEG, or WebP file from your device, then place it on the page. Click added text or a signature to edit its size or move or delete it. **Export** generates the finished PDF in your browser and embeds visible signatures as images.
+Choose **Annotate → Add text**, click the page, and type into the text box. Choose **Save text** or press Ctrl+Enter (Command+Enter on Mac). Click existing text to edit it on the page. You can also type or draw a visible signature, or choose a PNG, JPEG, or WebP file from your device, then place it on the page. **Export** creates the PDF in your browser and embeds visible signatures as images.
 
 ### Sign and export with a certificate
 
 In **Annotate**, choose **Sign and export**, select a PKCS#12 certificate bundle (`.p12` or `.pfx`) containing your private key, and enter its password if it has one. PDF Desk uses [LibPDF](https://github.com/LibPDF-js/core) to apply a **PAdES B-B** signature to the exported PDF. The certificate and password are used for this operation in the browser and stay out of reload recovery. If you need to add another approval signature, reopen the original signed PDF and sign without editing it.
+
+### Verify digital signatures
+
+Choose **Annotate → Verify signatures** to check the original PDF for the selected page. PDF Desk uses PKI.js to verify supported detached CMS and PAdES signatures, show the signer and issuer, and report whether the file has later updates after the signed revision. You can supply trusted CA certificates in PEM or DER format to check the signer’s certificate chain at the current date. Verification runs locally without the browser’s trust store, revocation lookups, or timestamp validation. The selected trust certificates stay in memory until you close the verifier.
 
 ### Work with page groups
 
