@@ -2,7 +2,7 @@
 
 PDF Desk is a free, open-source PDF editor that runs in your browser. Merge PDFs by appending files, or insert a PDF after the current page. Reorder pages with drag and drop or the move buttons. The React workspace includes a collapsible thumbnail pane, page navigation, grid views from 1 × 1 to 4 × 4, and fit or percentage zoom. The title bar can undo and redo up to 100 edits per document session.
 
-The document viewer scrolls continuously and renders nearby pages as needed. To show one page or grid at a time, open **View → View settings** and choose **Pagination**. Your browser remembers the view setting.
+The document viewer scrolls continuously and renders nearby pages as needed. Turn on **Page turns** in the bottom bar to flip one page or grid at a time with the wheel, trackpad, Page Up/Page Down keys, or a swipe. **View → View settings** also offers **Pagination** for button-based navigation. Your browser remembers the scroll mode.
 
 ### Work with page groups
 
@@ -18,7 +18,7 @@ Links on PDF pages also follow their destinations when those pages are moved. Re
 
 ## Privacy
 
-The static host serves the application and its PDF libraries. PDF files and edits are kept in browser memory, and the download is generated locally. The app makes no document uploads and uses no backend, account, analytics, or third-party CDN. Reloading the page clears the editing session.
+The static host serves the application and its PDF libraries. PDF editing and export run locally, and the app makes no document uploads. By default, the browser saves a recovery copy of the workspace so reloading the same tab restores its files, edits, and undo history. Turn off **Keep a local recovery copy** under **View → View settings** to clear this tab's saved copy. Clearing PDF Desk's site data removes local recovery copies.
 
 ## Run locally
 

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { Inspector, MAX_ZOOM, MIN_ZOOM, Viewer } from './Workspace'
 import { ViewPicker } from './ViewPicker'
 import { createHistory, recordEdit, stepHistory } from './history'
 import { groupSelectedPages, pageRange } from './selection'
+import { decodeRecovery, encodeRecovery, openRecoveryStore, readRecoveryPreference, writeRecoveryPreference } from './recovery'
 import { EncryptedPdfError, exportPdf, normalizeRotation, openPdf, supportsText } from './pdf'
 
 const tools = ['Organize', 'View', 'Annotate']
@@ -13,7 +14,8 @@ const scrollPreference = 'pdf-desk-scroll-mode'
 
 function readScrollMode() {
   try {
-    if (localStorage.getItem(scrollPreference) === 'pagination') return 'pagination'
+    const value = localStorage.getItem(scrollPreference)
+    if (value === 'pagination' || value === 'page-turn') return value
   } catch {
     // Storage may be unavailable, for example in a restricted embed.
   }
@@ -33,10 +35,13 @@ export function App() {
   const [zoom, setZoom] = useState('page')
   const [layout, setLayout] = useState({ columns: 1, rows: 1 })
   const [scrollMode, setScrollMode] = useState(readScrollMode)
+  const [recoveryEnabled, setRecoveryEnabled] = useState(readRecoveryPreference)
+  const [recoveryReady, setRecoveryReady] = useState(false)
+  const [recoveryStatus, setRecoveryStatus] = useState('loading')
   const [navigation, setNavigation] = useState(0)
   const [zoomReadout, setZoomReadout] = useState(100)
   const [previewReady, setPreviewReady] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(true)
   const [status, setStatus] = useState(null)
   const [fileOver, setFileOver] = useState(false)
   const [placing, setPlacing] = useState(false)
@@ -53,7 +58,12 @@ export function App() {
   const nextId = useRef(1)
   const groupNumber = useRef(1)
   const rangeAnchor = useRef(null)
-  const operation = useRef(false)
+  const operation = useRef(true)
+  const lastScrollMode = useRef('continuous')
+  const recoveryStore = useRef(null)
+  const recoveryQueue = useRef(Promise.resolve())
+  const recoveryRevision = useRef(0)
+  const recoveryCleared = useRef(false)
   const pages = useMemo(() => blocks.flatMap((block) => block.pages), [blocks])
   const pageIndex = pages.findIndex((page) => page.id === activeId)
   const activeBlockIndex = blocks.findIndex((block) => block.pages.some((page) => page.id === activeId))
@@ -65,6 +75,93 @@ export function App() {
   const viewStatus = [selectionLabel, status?.message].filter(Boolean).join(' · ')
   const disabled = busy || !page
   const fixedZooms = zoomSteps.includes(zoom) || typeof zoom !== 'number' ? zoomSteps : [...zoomSteps, zoom].sort((a, b) => a - b)
+  const hasRecovery = Boolean(blocks.length || past.length || future.length)
+
+  useEffect(() => {
+    let current = true
+    let store
+    async function initializeRecovery() {
+      let restoring = false
+      try {
+        store = await openRecoveryStore()
+        if (!current) {
+          store.close()
+          return
+        }
+        recoveryStore.current = store
+        const saved = await store.read()
+        restoring = Boolean(saved && readRecoveryPreference())
+        if (restoring) {
+          if (current) setStatus({ message: 'Restoring workspace…' })
+          const restored = await decodeRecovery(saved, openPdf)
+          if (!current) return
+          const view = restored.view
+          nextId.current = view.nextId
+          groupNumber.current = view.groupNumber
+          rangeAnchor.current = view.rangeAnchor
+          setHistory(restored.history)
+          setMarked(new Set(view.marked))
+          setPaneVisible(view.paneVisible)
+          setTool(view.tool)
+          setZoom(view.zoom)
+          setLayout(view.layout)
+          setStatus({ message: 'Workspace recovered.' })
+        }
+        if (current) setRecoveryStatus(restoring ? 'saved' : 'idle')
+      } catch {
+        if (current) {
+          setRecoveryStatus('failed')
+          if (restoring) setStatus({ message: 'This tab’s recovery copy could not be restored.', error: true })
+        }
+      } finally {
+        if (current) {
+          operation.current = false
+          setBusy(false)
+          setRecoveryReady(true)
+        }
+      }
+    }
+    initializeRecovery()
+    return () => {
+      current = false
+      store?.close()
+    }
+  }, [])
+
+  const recoveryPayload = useEffectEvent(() => encodeRecovery(history, {
+    nextId: nextId.current, groupNumber: groupNumber.current, rangeAnchor: rangeAnchor.current,
+    marked: [...marked], paneVisible, tool, zoom, layout,
+  }))
+
+  useLayoutEffect(() => {
+    const store = recoveryStore.current
+    if (!recoveryReady || !store || (recoveryEnabled && !hasRecovery)) return
+    if (!recoveryEnabled && recoveryCleared.current) return
+    if (recoveryEnabled) recoveryCleared.current = false
+    const revision = ++recoveryRevision.current
+    setRecoveryStatus('saving')
+    recoveryQueue.current = recoveryQueue.current.then(async () => {
+      if (revision !== recoveryRevision.current) return
+      try {
+        const data = recoveryEnabled ? recoveryPayload() : { workspace: null, files: new Map() }
+        await store.write(data.workspace, data.files)
+        recoveryCleared.current = !recoveryEnabled
+        if (revision === recoveryRevision.current) setRecoveryStatus(recoveryEnabled ? 'saved' : 'disabled')
+      } catch {
+        if (revision === recoveryRevision.current) setRecoveryStatus('failed')
+      }
+    })
+  }, [recoveryReady, recoveryEnabled, hasRecovery, history, marked, paneVisible, tool, zoom, layout])
+
+  useLayoutEffect(() => {
+    if (!hasRecovery || (recoveryEnabled && recoveryStatus === 'saved')) return
+    function warnBeforeReload(event) {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warnBeforeReload)
+    return () => window.removeEventListener('beforeunload', warnBeforeReload)
+  }, [hasRecovery, recoveryEnabled, recoveryStatus])
 
   useEffect(() => {
     // Keep each PDF worker alive as long as an undo or redo snapshot can restore its source.
@@ -169,12 +266,30 @@ export function App() {
   }
 
   function changeScrollMode(mode) {
+    if (mode === 'page-turn' && scrollMode !== mode) lastScrollMode.current = scrollMode
     setScrollMode(mode)
     try {
       localStorage.setItem(scrollPreference, mode)
     } catch {
       // The preference still applies for this session.
     }
+  }
+
+  function changeRecovery(enabled) {
+    try {
+      writeRecoveryPreference(enabled)
+      setRecoveryEnabled(enabled)
+    } catch {
+      setRecoveryStatus('failed')
+    }
+  }
+
+  function turnPage(direction) {
+    if (busy || !page) return
+    const capacity = layout.columns * layout.rows
+    const batch = Math.floor(pageIndex / capacity) + direction
+    const target = pages[batch * capacity]
+    if (target) jumpToPage(target.id)
   }
 
   function chooser(mode) {
@@ -209,7 +324,7 @@ export function App() {
     try {
       for (const file of files) {
         try {
-          const source = await openPdf(file)
+          const source = { ...await openPdf(file), id: nextId.current }
           if (!source.document.numPages) {
             await source.task.destroy()
             throw new Error('Empty PDF')
@@ -478,7 +593,7 @@ export function App() {
         <Inspector blocks={blocks} activeId={activeId} marked={marked} visible={paneVisible} busy={busy}
           onChoose={chooseThumbnail} onMark={markBlock} onMove={moveBlock} onToggle={() => setPaneVisible(false)} />
         <Viewer pages={pages} pageIndex={pageIndex} marked={marked} layout={layout} zoom={zoom} placing={placing} busy={busy}
-          scrollMode={scrollMode} navigation={navigation} onVisiblePage={showVisiblePage}
+          scrollMode={scrollMode} navigation={navigation} onVisiblePage={showVisiblePage} onPageTurn={turnPage}
           onChoose={() => chooser('open')} onSelect={choosePage} onPlace={openText} onCancel={() => setPlacing(false)}
           onZoomReadout={setZoomReadout} onReady={setPreviewReady} />
         {fileOver && <div className="drop-overlay"><Icon name="upload" size={28} /> Drop PDFs here</div>}
@@ -492,6 +607,11 @@ export function App() {
               onClick={() => setPaneVisible(!paneVisible)}><Icon name="panel" /></button>
             <ViewPicker layout={layout} onChange={(value) => { setLayout(value); setPlacing(false) }}
               onSettings={() => settingsDialog.current.showModal()} />
+            <button className="small-icon page-turn-toggle" type="button" aria-label="Page turns"
+              title="Toggle page-by-page scrolling" aria-pressed={scrollMode === 'page-turn'}
+              onClick={() => changeScrollMode(scrollMode === 'page-turn' ? lastScrollMode.current : 'page-turn')}>
+              <Icon name="pageTurn" size={16} /><span>Page turns</span>
+            </button>
           </div>
           <span className={`status${status?.error ? ' error' : ''}${viewStatus ? '' : ' idle'}`} role="status">{viewStatus || 'Files stay on this device'}</span>
         </div>
@@ -533,10 +653,29 @@ export function App() {
             <span><strong>Continuous scrolling</strong><small>Scroll through the whole document as nearby pages load.</small></span>
           </label>
           <label>
+            <input type="radio" name="scroll-mode" value="page-turn" checked={scrollMode === 'page-turn'}
+              onChange={() => changeScrollMode('page-turn')} />
+            <span><strong>Page-by-page scrolling</strong><small>Turn one page or grid at a time with the wheel, trackpad, or a swipe.</small></span>
+          </label>
+          <label>
             <input type="radio" name="scroll-mode" value="pagination" checked={scrollMode === 'pagination'}
               onChange={() => changeScrollMode('pagination')} />
             <span><strong>Pagination</strong><small>Use page navigation to move between pages or grids.</small></span>
           </label>
+        </fieldset>
+        <fieldset className="view-settings">
+          <legend>Reload recovery</legend>
+          <label>
+            <input type="checkbox" checked={recoveryEnabled} disabled={!recoveryReady}
+              onChange={(event) => changeRecovery(event.target.checked)} />
+            <span><strong>Keep a local recovery copy</strong><small>Restore this tab after reloading. Turn this off to clear its saved copy.</small></span>
+          </label>
+          <p className="recovery-status" role="status">{
+            recoveryStatus === 'failed' ? 'Recovery storage is unavailable. Download your PDF before reloading.'
+              : recoveryStatus === 'saving' ? 'Updating the recovery copy…'
+                : recoveryStatus === 'saved' ? 'Recovery copy saved on this device.'
+                  : ''
+          }</p>
         </fieldset>
       </dialog>
 
@@ -547,6 +686,7 @@ export function App() {
           <li><strong>Merge PDFs</strong> appends files. <strong>Insert PDF</strong> places all its pages after the current page.</li>
           <li>Click a page and then Shift-click another to select the range in either view. Ctrl-click or Command-click toggles one page. Choose <strong>Group</strong> to move the selection as a block.</li>
           <li>Use <strong>View</strong> at the bottom to choose a page grid or turn on Pagination in View settings. The zoom menu controls fit and magnification.</li>
+          <li>Use <strong>Page turns</strong> in the bottom bar to flip pages while scrolling. Reload recovery saves a local copy of the workspace for this tab.</li>
           <li>Undo or redo up to 100 recent edits from the title bar. Opening a new PDF starts a new editing history.</li>
           <li>Choose <strong>Download PDF</strong> to save the new order with its bookmarks. If you delete a bookmarked page, its bookmark title is kept without the page link.</li>
         </ul>

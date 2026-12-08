@@ -21,6 +21,7 @@ const paths = {
   fitPage: 'M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5M9 7h6v10H9z',
   fitWidth: 'M4 5v14M20 5v14M7 12h10m-7-3-3 3 3 3m4-6 3 3-3 3',
   page: 'M7 3h7l5 5v13H5V3Zm7 0v5h5M8 12h7m-7 4h7',
+  pageTurn: 'M15 5V3H5v18h10v-3m-5-7h10m-4-4 4 4-4 4',
   layers: 'M8 3h7l4 4v11H8zM15 3v5h4M5 7H3v14h13v-2',
   cursor: 'm5 3 13 9-6 1-2 6Z',
 }

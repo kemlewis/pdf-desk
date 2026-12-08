@@ -352,8 +352,9 @@ function ContinuousPages({ view, bounds, pages, pageIndex, marked, layout, cellW
   )
 }
 
-export function Viewer({ pages, pageIndex, marked, layout, scrollMode, navigation, onVisiblePage, onChoose, ...preview }) {
+export function Viewer({ pages, pageIndex, marked, layout, scrollMode, navigation, onVisiblePage, onPageTurn, onChoose, ...preview }) {
   const view = useRef(null)
+  const touchStart = useRef(null)
   const [bounds, setBounds] = useState({ width: 0, height: 0 })
   const { columns, rows } = layout
   const page = pages[pageIndex]
@@ -361,6 +362,8 @@ export function Viewer({ pages, pageIndex, marked, layout, scrollMode, navigatio
   const grid = capacity > 1
   const start = Math.floor(Math.max(0, pageIndex) / capacity) * capacity
   const continuous = scrollMode === 'continuous'
+  const pageTurns = scrollMode === 'page-turn'
+  const turnFromWheel = useEffectEvent(onPageTurn)
 
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
@@ -372,13 +375,60 @@ export function Viewer({ pages, pageIndex, marked, layout, scrollMode, navigatio
   useLayoutEffect(() => {
     if (!continuous) view.current.scrollTo(0, 0)
   }, [continuous, start, columns, rows])
+  useEffect(() => {
+    if (!pageTurns) return
+    const element = view.current
+    let previousTime = -Infinity
+    let previousDirection = 0
+    let distance = 0
+    let turned = false
+    function wheel(event) {
+      if (event.ctrlKey || event.shiftKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
+      event.preventDefault()
+      const direction = Math.sign(event.deltaY)
+      if (event.timeStamp - previousTime > 180 || direction !== previousDirection) {
+        distance = 0
+        turned = false
+      }
+      previousTime = event.timeStamp
+      previousDirection = direction
+      if (turned) return
+      const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1
+      distance += Math.abs(event.deltaY) * scale
+      if (distance >= 40) {
+        turned = true
+        turnFromWheel(direction)
+      }
+    }
+    element.addEventListener('wheel', wheel, { passive: false })
+    return () => element.removeEventListener('wheel', wheel)
+  }, [pageTurns])
 
   const cellWidth = Math.max(75, (bounds.width - 28 - (columns - 1) * 12) / columns)
   const cellHeight = Math.max(90, (bounds.height - 28 - (rows - 1) * 12) / rows)
 
   return (
-    <section ref={view} className={`viewer${page ? '' : ' empty-viewer'}${continuous && page ? ' continuous-view' : ''}`}
-      aria-label="Document view" tabIndex={page ? 0 : undefined}>
+    <section ref={view} className={`viewer${page ? '' : ' empty-viewer'}${continuous && page ? ' continuous-view' : ''}${pageTurns ? ' page-turn-view' : ''}`}
+      aria-label="Document view" tabIndex={page ? 0 : undefined}
+      onKeyDown={(event) => {
+        if (!pageTurns || !['PageUp', 'PageDown'].includes(event.key)) return
+        event.preventDefault()
+        onPageTurn(event.key === 'PageDown' ? 1 : -1)
+      }}
+      onTouchStart={(event) => {
+        touchStart.current = pageTurns && event.touches.length === 1
+          ? { x: event.touches[0].clientX, y: event.touches[0].clientY }
+          : null
+      }}
+      onTouchCancel={() => { touchStart.current = null }}
+      onTouchEnd={(event) => {
+        const start = touchStart.current
+        touchStart.current = null
+        if (!pageTurns || !start || event.touches.length || !event.changedTouches.length) return
+        const { clientX, clientY } = event.changedTouches[0]
+        const delta = start.y - clientY
+        if (Math.abs(delta) >= 40 && Math.abs(delta) > Math.abs(start.x - clientX)) onPageTurn(Math.sign(delta))
+      }}>
       {!page ? (
         <div className="empty-state">
           <div className="empty-art" aria-hidden="true"><Icon name="page" size={35} /></div>
