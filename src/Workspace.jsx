@@ -63,7 +63,6 @@ export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, o
   const items = useRef(null)
   const active = useRef(null)
   const pageCount = blocks.reduce((count, block) => count + block.pages.length, 0)
-  const markedCount = blocks.reduce((count, block) => count + (marked.has(block.id) ? block.pages.length : 0), 0)
   let number = 0
 
   useEffect(() => {
@@ -118,7 +117,7 @@ export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, o
   return (
     <aside className="inspector" id="page-pane" aria-label="Page thumbnails" hidden={!visible}>
       <div className="pane-heading">
-        <div><h2>Pages</h2><span className="page-count">{markedCount ? `${markedCount} selected` : pageCount}</span></div>
+        <div><h2>Pages</h2><span className="page-count">{marked.size ? `${marked.size} selected` : pageCount}</span></div>
         <button className="small-icon" type="button" aria-label="Hide thumbnails" title="Hide thumbnails" onClick={onToggle}>
           <Icon name="close" size={16} />
         </button>
@@ -130,12 +129,14 @@ export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, o
             const isActive = block.pages.some((page) => page.id === activeId)
             const start = number + 1
             number += block.pages.length
-            const checked = marked.has(block.id)
+            const count = block.pages.filter((page) => marked.has(page.id)).length
+            const checked = count === block.pages.length
+            const partlyChecked = count > 0 && !checked
             const folded = collapsed.has(block.id)
             const label = isGroup ? block.label : `page ${start}`
             return (
               <section key={block.id} aria-label={isGroup ? block.label : undefined}
-                className={`page-block${checked ? ' marked' : ''}${drop?.id === block.id ? ` drop-${drop.position}` : ''}`}
+                className={`page-block${count ? ' marked' : ''}${drop?.id === block.id ? ` drop-${drop.position}` : ''}`}
                 onDragOver={(event) => dragOver(event, block.id)} onDrop={(event) => dropBlock(event, block.id)}
                 onDragLeave={(event) => {
                   if (!event.currentTarget.contains(event.relatedTarget)) setDrop((item) => item?.id === block.id ? null : item)
@@ -144,29 +145,28 @@ export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, o
                 <div className={isGroup ? `group-heading${isActive ? ' active' : ''}` : 'single-selection'}
                   draggable={isGroup && !busy} onDragStart={(event) => dragStart(event, block.id)}>
                   <input type="checkbox" checked={checked} disabled={busy} aria-label={`Select ${label}`}
-                    onChange={(event) => onMark(block.id, event.nativeEvent.shiftKey)} />
+                    ref={(element) => { if (element) element.indeterminate = partlyChecked }}
+                    onChange={(event) => onMark(block, event.nativeEvent.shiftKey)} />
                   {isGroup && (
                     <>
                       <button type="button" className="group-toggle" aria-expanded={!folded}
                         aria-label={`${folded ? 'Expand' : 'Collapse'} ${block.label}`} onClick={() => toggleGroup(block.id)}>
                         <Icon name={folded ? 'right' : 'down'} size={14} />
                       </button>
-                      <button type="button" className="group-label" onClick={() => onChoose(block.pages[0].id)}>
+                      <button type="button" className="group-label" onClick={(event) => onChoose(block.pages[0].id, event)}>
                         <span>{block.label}</span><small>{block.pages.length} pages</small>
                       </button>
                     </>
                   )}
                 </div>
                 {(!isGroup || !folded) && block.pages.map((page, index) => (
-                  <button key={page.id} type="button" className={`thumbnail-button${page.id === activeId ? ' active' : ''}`}
+                  <button key={page.id} type="button" className={`thumbnail-button${page.id === activeId ? ' active' : ''}${marked.has(page.id) ? ' marked' : ''}`}
                     ref={page.id === activeId ? active : null} aria-current={page.id === activeId ? 'page' : undefined}
+                    aria-pressed={marked.has(page.id)}
                     aria-label={`Page ${start + index}, ${page.source.file.name}, original page ${page.number}`}
                     draggable={!isGroup && !busy}
                     onDragStart={(event) => dragStart(event, block.id)}
-                    onClick={(event) => {
-                      if (event.shiftKey || event.ctrlKey || event.metaKey) onMark(block.id, event.shiftKey)
-                      else onChoose(page.id)
-                    }}>
+                    onClick={(event) => onChoose(page.id, event)}>
                     <Thumbnail page={page} />
                     <span className="thumbnail-caption"><strong>{start + index}</strong><span title={page.source.file.name}>{page.source.file.name}</span></span>
                   </button>
@@ -182,7 +182,7 @@ export function Inspector({ blocks, activeId, marked, visible, busy, onChoose, o
   )
 }
 
-function PreviewPage({ page, pageNumber, width, height, zoom, active, grid, placing, busy, onSelect, onPlace, onCancel, onZoomReadout, onReady }) {
+function PreviewPage({ page, pageNumber, width, height, zoom, active, selected, grid, placing, busy, onSelect, onPlace, onCancel, onZoomReadout, onReady }) {
   const canvasHost = useRef(null)
   const [complete, setComplete] = useState(null)
   const loaded = usePage(page)
@@ -232,29 +232,31 @@ function PreviewPage({ page, pageNumber, width, height, zoom, active, grid, plac
   }
 
   const placingHere = placing && active && ready
-  const interactive = ready && (grid || placingHere)
   return (
-    <div className={grid ? `grid-page${active ? ' active' : ''}` : 'single-preview'} aria-busy={!ready && !error}>
+    <div className={`${grid ? 'grid-page' : 'single-preview'}${active ? ' active' : ''}${selected ? ' marked' : ''}`}
+      aria-busy={!ready && !error}>
       <div ref={canvasHost} className={`page-canvas${placingHere ? ' placing' : ''}${ready ? '' : ' pending'}`}
-        role={interactive ? 'button' : 'img'}
+        role="button"
         aria-label={placingHere ? 'Place text on this page' : grid ? `View page ${pageNumber}` : `Preview of page ${pageNumber}`}
         aria-current={grid && active ? 'page' : undefined}
         aria-hidden={!ready}
-        tabIndex={interactive && !busy ? 0 : undefined}
+        aria-disabled={busy || undefined}
+        aria-pressed={placingHere ? undefined : selected}
+        tabIndex={ready && !busy ? 0 : undefined}
         onClick={(event) => {
-          if (!interactive || busy) return
-          if (placingHere) {
+          if (!ready || busy) return
+          if (placingHere && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
             const rect = event.currentTarget.getBoundingClientRect()
             pick((event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height)
-          } else onSelect(page.id)
+          } else onSelect(page.id, event)
         }}
         onKeyDown={(event) => {
-          if (!interactive || busy) return
+          if (!ready || busy) return
           if (placingHere && event.key === 'Escape') onCancel()
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault()
-            if (placingHere) pick(0.08, 0.12)
-            else onSelect(page.id)
+            if (placingHere && !event.shiftKey && !event.ctrlKey && !event.metaKey) pick(0.08, 0.12)
+            else onSelect(page.id, event)
           }
         }} />
       {grid && <span aria-hidden="true" className="grid-page-number">{pageNumber}</span>}
@@ -263,7 +265,7 @@ function PreviewPage({ page, pageNumber, width, height, zoom, active, grid, plac
   )
 }
 
-export function Viewer({ pages, pageIndex, layout, onChoose, ...preview }) {
+export function Viewer({ pages, pageIndex, marked, layout, onChoose, ...preview }) {
   const view = useRef(null)
   const [bounds, setBounds] = useState({ width: 0, height: 0 })
   const { columns, rows } = layout
@@ -297,12 +299,13 @@ export function Viewer({ pages, pageIndex, layout, onChoose, ...preview }) {
         <div className="grid-stage" style={{ '--columns': columns, '--cell-width': `${cellWidth}px`, '--cell-height': `${cellHeight}px` }}>
           {pages.slice(start, start + capacity).map((item, index) => (
             <PreviewPage key={item.id} {...preview} page={item} pageNumber={start + index + 1} active={item.id === page.id}
-              grid width={cellWidth - 12} height={cellHeight - 28} />
+              selected={marked.has(item.id)} grid width={cellWidth - 12} height={cellHeight - 28} />
           ))}
         </div>
       ) : (
         <div className="document-stage">
-          <PreviewPage {...preview} page={page} pageNumber={pageIndex + 1} active width={bounds.width - 40} height={bounds.height - 36} />
+          <PreviewPage {...preview} page={page} pageNumber={pageIndex + 1} active selected={marked.has(page.id)}
+            width={bounds.width - 40} height={bounds.height - 36} />
         </div>
       )}
     </section>

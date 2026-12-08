@@ -73,6 +73,7 @@ a { color: inherit; }
 .thumbnail-button { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 60px; padding: 3px 5px 3px 25px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--ink); text-align: left; }
 .thumbnail-button[draggable="true"] { cursor: grab; }
 .thumbnail-button:hover { background: #eaf0fb; }
+.thumbnail-button.marked { background: #eee9ff; box-shadow: inset 3px 0 #8a76dc; }
 .thumbnail-button.active { background: #e7e3ff; border-color: #bdb1fa; }
 .thumbnail-button:focus-visible { outline-offset: -1px; }
 .thumbnail { flex: 0 0 53px; display: grid; place-items: center; width: 53px; height: 54px; background: #dfe6f2; border-radius: 3px; overflow: hidden; }
@@ -91,6 +92,8 @@ a { color: inherit; }
 .grid-stage { width: max-content; min-width: 100%; min-height: 100%; display: grid; grid-template-columns: repeat(var(--columns), minmax(var(--cell-width), max-content)); align-content: start; justify-content: center; gap: 12px; padding: 14px; }
 .grid-page { min-height: var(--cell-height); position: relative; display: grid; justify-items: center; align-content: center; gap: 4px; padding: 5px; border: 1px solid #cbd5e8; border-radius: 6px; background: #eef1f9; }
 .grid-page.active { border-color: #a799e8; background: #eae5fb; }
+.grid-page.marked { border-color: #8a76dc; background: #e4dcfb; box-shadow: inset 0 0 0 1px #8a76dc; }
+.single-preview.marked .page-canvas { outline: 2px solid #8a76dc; outline-offset: 3px; }
 .grid-page .page-canvas[role="button"] { cursor: pointer; }
 .grid-page .page-canvas.placing { cursor: crosshair; }
 .grid-page-number { font-size: 11px; line-height: 16px; color: var(--muted); }

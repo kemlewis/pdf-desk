@@ -3,6 +3,7 @@ import { Icon } from './Icon'
 import { Inspector, MAX_ZOOM, MIN_ZOOM, Viewer } from './Workspace'
 import { ViewPicker } from './ViewPicker'
 import { createHistory, recordEdit, stepHistory } from './history'
+import { groupSelectedPages, pageRange } from './selection'
 import { exportPdf, normalizeRotation, openPdf, supportsText } from './pdf'
 
 const tools = ['Organize', 'View', 'Annotate']
@@ -45,6 +46,10 @@ export function App() {
   const activeBlockIndex = blocks.findIndex((block) => block.pages.some((page) => page.id === activeId))
   const activeBlock = blocks[activeBlockIndex]
   const page = pages[pageIndex]
+  const markedBlocks = blocks.filter((block) => block.pages.some((item) => marked.has(item.id)))
+  const canGroup = marked.size > 1 && (markedBlocks.length > 1 || markedBlocks[0]?.pages.length > marked.size)
+  const selectionLabel = !paneVisible && marked.size ? `${marked.size} selected` : ''
+  const viewStatus = [selectionLabel, status?.message].filter(Boolean).join(' · ')
   const disabled = busy || !page
   const fixedZooms = zoomSteps.includes(zoom) || typeof zoom !== 'number' ? zoomSteps : [...zoomSteps, zoom].sort((a, b) => a - b)
 
@@ -97,11 +102,38 @@ export function App() {
     setStatus({ message, error })
   }
 
-  function choosePage(id) {
+  function viewPage(id) {
     if (busy) return
+    rangeAnchor.current ??= activeId ?? id
     setHistory((previous) => ({ ...previous, current: { ...previous.current, activeId: id } }))
     setPlacing(false)
-    rangeAnchor.current = blocks.find((block) => block.pages.some((item) => item.id === id))?.id ?? null
+  }
+
+  function togglePages(ids) {
+    setMarked((current) => {
+      const next = new Set(current)
+      const remove = ids.every((id) => next.has(id))
+      for (const id of ids) {
+        if (remove) next.delete(id)
+        else next.add(id)
+      }
+      return next
+    })
+  }
+
+  function choosePage(id, { shiftKey, ctrlKey, metaKey } = {}) {
+    if (busy) return
+    if (shiftKey) {
+      const anchor = rangeAnchor.current ?? activeId ?? id
+      setMarked(new Set(pageRange(pages, anchor, id)))
+      rangeAnchor.current = anchor
+    } else if (ctrlKey || metaKey) {
+      togglePages([id])
+    } else {
+      rangeAnchor.current = id
+      setMarked(new Set([id]))
+    }
+    viewPage(id)
   }
 
   function chooser(mode) {
@@ -183,34 +215,30 @@ export function App() {
     }
   }
 
-  function markBlock(id, range) {
+  function markBlock(block, range) {
     if (busy) return
-    const index = blocks.findIndex((block) => block.id === id)
-    const anchor = blocks.findIndex((block) => block.id === rangeAnchor.current)
-    if (range && anchor >= 0) {
-      const ids = blocks.slice(Math.min(anchor, index), Math.max(anchor, index) + 1).map((block) => block.id)
-      setMarked((current) => new Set([...current, ...ids]))
+    const ids = block.pages.map((item) => item.id)
+    if (range) {
+      const anchor = pages.findIndex((item) => item.id === (rangeAnchor.current ?? activeId))
+      const end = pages.findIndex((item) => item.id === ids.at(-1))
+      choosePage(anchor > end ? ids[0] : ids.at(-1), { shiftKey: true })
       return
     }
-    rangeAnchor.current = id
-    setMarked((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
+    rangeAnchor.current = ids[0]
+    togglePages(ids)
+  }
+
+  function createGroup(groupPages) {
+    return { id: `group-${nextId.current++}`, label: `Group ${groupNumber.current++}`, pages: groupPages }
   }
 
   function groupPages() {
-    const first = blocks.findIndex((block) => marked.has(block.id))
-    const included = blocks.filter((block) => marked.has(block.id)).flatMap((block) => block.pages)
-    const group = { id: `group-${nextId.current++}`, label: `Group ${groupNumber.current++}`, pages: included }
-    const next = blocks.filter((block) => !marked.has(block.id))
-    next.splice(first, 0, group)
+    const included = pages.filter((item) => marked.has(item.id))
+    const group = createGroup(included)
+    const next = groupSelectedPages(blocks, marked, group, createGroup)
     const nextActive = included.some((item) => item.id === activeId) ? activeId : included[0].id
     edit('page grouping', { blocks: next, activeId: nextActive })
-    setMarked(new Set([group.id]))
-    rangeAnchor.current = group.id
+    rangeAnchor.current = included[0].id
     announce(`${included.length} pages grouped.`)
   }
 
@@ -258,10 +286,8 @@ export function App() {
       activeId: (pages[pageIndex + 1] ?? pages[pageIndex - 1])?.id ?? null,
       sources: next.length ? sources : [],
     })
-    if (rangeAnchor.current === activeBlock.id && !remaining.length) rangeAnchor.current = null
-    if (!remaining.length && marked.has(activeBlock.id)) {
-      setMarked((current) => new Set([...current].filter((id) => id !== activeBlock.id)))
-    }
+    if (rangeAnchor.current === activeId) rangeAnchor.current = null
+    if (marked.has(activeId)) setMarked((current) => new Set([...current].filter((id) => id !== activeId)))
     if (!next.length) clearMarks()
     announce(`Page ${pageIndex + 1} deleted.`)
   }
@@ -387,7 +413,7 @@ export function App() {
               <Command icon="rotate" disabled={disabled} onClick={rotatePage}>Rotate right</Command>
               <Command icon="trash" disabled={disabled} onClick={deletePage}>Delete page</Command>
               <span className="separator" aria-hidden="true" />
-              <Command icon="layers" disabled={busy || marked.size < 2} onClick={groupPages}>Group</Command>
+              <Command icon="layers" disabled={busy || !canGroup} onClick={groupPages}>Group</Command>
               <Command icon="layers" disabled={busy || !activeBlock?.label} onClick={ungroup}>Ungroup</Command>
               {marked.size > 0 && <Command icon="close" disabled={busy} onClick={clearMarks}>Clear selection</Command>}
             </>
@@ -407,7 +433,7 @@ export function App() {
       <div className={`workspace${paneVisible ? '' : ' pane-hidden'}${fileOver ? ' file-over' : ''}`}>
         <Inspector blocks={blocks} activeId={activeId} marked={marked} visible={paneVisible} busy={busy}
           onChoose={choosePage} onMark={markBlock} onMove={moveBlock} onToggle={() => setPaneVisible(false)} />
-        <Viewer pages={pages} pageIndex={pageIndex} layout={layout} zoom={zoom} placing={placing} busy={busy}
+        <Viewer pages={pages} pageIndex={pageIndex} marked={marked} layout={layout} zoom={zoom} placing={placing} busy={busy}
           onChoose={() => chooser('open')} onSelect={choosePage} onPlace={openText} onCancel={() => setPlacing(false)}
           onZoomReadout={setZoomReadout} onReady={setPreviewReady} />
         {fileOver && <div className="drop-overlay"><Icon name="upload" size={28} /> Drop PDFs here</div>}
@@ -421,14 +447,14 @@ export function App() {
               onClick={() => setPaneVisible(!paneVisible)}><Icon name="panel" /></button>
             <ViewPicker layout={layout} onChange={(value) => { setLayout(value); setPlacing(false) }} />
           </div>
-          <span className={`status${status?.error ? ' error' : ''}${status ? '' : ' idle'}`} role="status">{status?.message ?? 'Files stay on this device'}</span>
+          <span className={`status${status?.error ? ' error' : ''}${viewStatus ? '' : ' idle'}`} role="status">{viewStatus || 'Files stay on this device'}</span>
         </div>
         <div className="viewbar-group" aria-label="Page navigation">
           <button className="small-icon" type="button" aria-label="Previous page" disabled={disabled || pageIndex === 0}
-            onClick={() => choosePage(pages[pageIndex - 1].id)}><Icon name="left" /></button>
+            onClick={() => viewPage(pages[pageIndex - 1].id)}><Icon name="left" /></button>
           <span className="page-number" aria-live="polite">{page ? `${pageIndex + 1} / ${pages.length}` : '0 / 0'}</span>
           <button className="small-icon" type="button" aria-label="Next page" disabled={disabled || pageIndex === pages.length - 1}
-            onClick={() => choosePage(pages[pageIndex + 1].id)}><Icon name="right" /></button>
+            onClick={() => viewPage(pages[pageIndex + 1].id)}><Icon name="right" /></button>
         </div>
         <div className="viewbar-group zoom" aria-label="Zoom">
           <button className="small-icon" type="button" aria-label="Zoom out" title="Zoom out" disabled={disabled || zoom === MIN_ZOOM}
@@ -453,7 +479,7 @@ export function App() {
           onClick={() => helpDialog.current.close()}><Icon name="close" /></button></div>
         <ul>
           <li><strong>Merge PDFs</strong> appends files. <strong>Insert PDF</strong> places all its pages after the current page.</li>
-          <li>Check pages in the thumbnail pane, or Shift-click two thumbnails to select a range. Choose <strong>Group</strong>, then drag its header or use the move buttons.</li>
+          <li>Click a page and then Shift-click another to select the range in either view. Ctrl-click or Command-click toggles one page. Choose <strong>Group</strong> to move the selection as a block.</li>
           <li>Use <strong>View</strong> at the bottom to choose a page grid, and the zoom menu for Fit page, Fit width, or a fixed percentage.</li>
           <li>Undo or redo up to 100 recent edits from the title bar. Opening a new PDF starts a new editing history.</li>
           <li>Choose <strong>Download PDF</strong> to save the new order with its bookmarks. If you delete a bookmarked page, its bookmark title is kept without the page link.</li>

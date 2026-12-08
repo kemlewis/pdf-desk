@@ -4,7 +4,7 @@ PDF Desk is a free, open-source PDF editor that runs in your browser. Merge PDFs
 
 ### Work with page groups
 
-Check pages in the thumbnail pane, or click a page and Shift-click another to select a range. Choose **Group** to combine the selected pages at the first selected position. Collapse the group and drag its header or use the move buttons to move it as one block. Choose **Ungroup** to return the active group to individual pages. The downloaded PDF follows the workspace order.
+Click a page and Shift-click another to select an inclusive range in the thumbnails or the main view. Ctrl-click or Command-click toggles one page in the selection. You can also check pages or groups in the thumbnail pane. Choose **Group** to combine the selected pages at the first selected position. Collapse the group and drag its header or use the move buttons to move it as one block. Choose **Ungroup** to return the active group to individual pages. The downloaded PDF follows the workspace order.
 
 ### Bookmarks
 
