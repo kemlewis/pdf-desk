@@ -6,6 +6,26 @@ export function pageRange(pages, anchorId, targetId) {
   return pages.slice(Math.min(anchor, target), Math.max(anchor, target) + 1).map((page) => page.id)
 }
 
+export function parsePageSelection(value, pages) {
+  if (!value.trim()) return { error: 'Enter at least one page number or range.' }
+
+  const marked = new Set()
+  for (const entry of value.split(',')) {
+    const match = entry.trim().match(/^(\d+)(?:\s*[-–—]\s*(\d+))?$/)
+    if (!match) return { error: 'Use comma-separated page numbers and ranges, like 2, 8, 20–25.' }
+
+    const start = Number(match[1])
+    const end = Number(match[2] ?? match[1])
+    if (start < 1 || end < 1 || start > pages.length || end > pages.length) {
+      return { error: `Enter page numbers between 1 and ${pages.length}.` }
+    }
+    if (end < start) return { error: 'Put the lower page number first in each range.' }
+
+    for (let index = start - 1; index < end; index++) marked.add(pages[index].id)
+  }
+  return { marked }
+}
+
 export function groupSelectedPages(blocks, marked, group, createContinuation) {
   const next = []
   let placed = false

@@ -26,6 +26,8 @@ Choose **Annotate → Verify signatures** to check the original PDF for the sele
 
 Click a page and Shift-click another to select an inclusive range in the thumbnails or the main view. Ctrl-click or Command-click toggles one page in the selection. You can also check pages or groups in the thumbnail pane. Choose **Group** to combine the selected pages at the first selected position. Drag a thumbnail or use **Move earlier** and **Move later** to reorder individual pages inside a group. Drag a group header or use the group move buttons to move the whole group as a block. Groups contain pages only. Choose **Ungroup** to return the active group to individual pages. The downloaded PDF follows the workspace order.
 
+Choose **Organize → Select pages** and enter workspace page numbers and ranges, such as **2, 8, 20–25**, to replace the current selection. Choose **Inverse selection** to swap selected and unselected pages. To save a subset, select the pages, open the arrow beside **Export**, and choose **Download selected pages only**. The new PDF follows the workspace order and leaves the open document intact.
+
 ### Bookmarks
 
 Export preserves bookmark trees from the original PDFs, including nested entries and destinations. Bookmarks that point to pages go to those same pages after merging, inserting, or reordering. If you delete a bookmark's destination page, its entry stays in the tree without the page link.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { groupSelectedPages, movePageBetweenBlocks, pageRange } from '../src/selection.js'
+import { groupSelectedPages, movePageBetweenBlocks, pageRange, parsePageSelection } from '../src/selection.js'
 
 const pages = Array.from({ length: 8 }, (_, index) => ({ id: index + 1 }))
 const ids = (group) => group.pages.map((page) => page.id)
@@ -10,6 +10,20 @@ test('a page range includes both endpoints in document order, regardless of clic
   assert.deepEqual(pageRange(reordered, 3, 5), [3, 1, 2, 4, 5])
   assert.deepEqual(pageRange(reordered, 5, 3), [3, 1, 2, 4, 5])
   assert.deepEqual(pageRange(reordered, 4, 4), [4])
+})
+
+test('typed page numbers and ranges use current positions and ignore duplicates', () => {
+  const reordered = [pages[2], pages[0], pages[1], ...pages.slice(3)]
+  const { marked } = parsePageSelection(' 2, 8, 3 – 5, 1-3 ', reordered)
+  assert.deepEqual(marked, new Set([1, 8, 2, 4, 5, 3]))
+})
+
+test('invalid page entries reject the entire selection', () => {
+  for (const value of ['', '2,', '2, 0', '2, 7-9', '2, 5–3', '2, 3.5', '2, 3e1']) {
+    const result = parsePageSelection(value, pages)
+    assert.ok(result.error, value)
+    assert.equal(result.marked, undefined)
+  }
 })
 
 test('moving individual pages works within and across groups with flat membership', () => {

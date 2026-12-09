@@ -35,6 +35,11 @@ a { color: inherit; }
 .button.primary:hover:not(:disabled) { background: var(--accent-hover); }
 .button.export { min-height: 30px; padding-block: 4px; background: #c4b2ff; color: #211b3c; }
 .button.export:hover:not(:disabled) { background: #d7caff; }
+.export-actions { display: inline-flex; }
+.button.export-main { border-radius: 7px 0 0 7px; }
+.button.export-trigger { border-radius: 0 7px 7px 0; border-left-color: #a08ae7; padding-inline: 6px; }
+.export-options { position: fixed; inset: 42px 18px auto auto; margin: 0; padding: 4px;
+  background: #fff; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 18px #24345530; }
 .button.neutral { background: #f2f4f9; border-color: var(--line); color: var(--ink); }
 
 .ribbon { background: #fbfcff; border-bottom: 1px solid #c8d2e3; z-index: 1; }
@@ -268,7 +273,7 @@ dialog input[type="number"] { width: 85px; }
 }
 
 @media (max-width: 600px) {
-  .brand span, .title-actions .export svg { display: none; }
+  .brand span, .export-main svg { display: none; }
   .tool-tabs button { padding-inline: 7px; }
   .title-actions .button { padding-inline: 8px; }
 }
@@ -279,6 +284,7 @@ dialog input[type="number"] { width: 85px; }
   .title-actions { gap: 3px; }
   .title-tool { width: 25px; }
   .title-actions .button { padding-inline: 5px; }
+  .export-options { right: 8px; }
   .tool-tabs { gap: 1px; padding-left: 0; border-left: 0; }
   .tool-tabs button { padding-inline: 4px; }
   .viewbar { gap: 3px; padding-inline: 4px; }
@@ -289,8 +295,8 @@ dialog input[type="number"] { width: 85px; }
 }
 
 @media (max-width: 360px) {
-  .title-actions .export svg { display: block; }
-  .title-actions .export span { display: none; }
+  .export-main svg { display: block; }
+  .export-main span { display: none; }
   .empty-state p { font-size: 12px; }
   .empty-state .button { font-size: 11px; padding-inline: 6px; }
 }

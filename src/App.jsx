@@ -10,7 +10,7 @@ import { readSignatures, removeSignature, writeSignature } from './signature-lib
 import { CertificateDialog } from './CertificateDialog'
 import { VerificationDialog } from './VerificationDialog'
 import { createHistory, recordEdit, stepHistory } from './history'
-import { groupSelectedPages, movePageBetweenBlocks, pageRange } from './selection'
+import { groupSelectedPages, movePageBetweenBlocks, pageRange, parsePageSelection } from './selection'
 import { decodeRecovery, encodeRecovery, openRecoveryStore, readRecoveryPreference, writeRecoveryPreference } from './recovery'
 import { EncryptedPdfError, ExistingSignatureError, exportPdf, normalizeRotation, openPdf } from './pdf'
 import { MissingTextGlyphError } from './unicode-fonts'
@@ -65,6 +65,8 @@ export function App() {
   const [history, setHistory] = useState(createHistory)
   const { past, current: { blocks, sources, activeId }, future } = history
   const [marked, setMarked] = useState(new Set())
+  const [pageSelection, setPageSelection] = useState('')
+  const [pageSelectionError, setPageSelectionError] = useState('')
   const [paneVisible, setPaneVisible] = useState(true)
   const [tool, setTool] = useState('Organize')
   const [zoom, setZoom] = useState('page')
@@ -87,7 +89,9 @@ export function App() {
   const [savedSignatures, setSavedSignatures] = useState([])
   const [verifyFile, setVerifyFile] = useState(null)
   const input = useRef(null)
+  const exportOptions = useRef(null)
   const helpDialog = useRef(null)
+  const pageSelectionDialog = useRef(null)
   const settingsDialog = useRef(null)
   const signatureDialog = useRef(null)
   const certificateDialog = useRef(null)
@@ -216,7 +220,7 @@ export function App() {
   }, [past, sources, future])
 
   const changeHistory = useCallback((direction) => {
-    if (operation.current || helpDialog.current?.open || settingsDialog.current?.open || point ||
+    if (operation.current || helpDialog.current?.open || pageSelectionDialog.current?.open || settingsDialog.current?.open || point ||
         signatureDialog.current?.open || certificateDialog.current?.open || verificationDialog.current?.open) return
     const next = stepHistory(history, direction)
     if (next === history) return
@@ -237,7 +241,7 @@ export function App() {
           (event.target.isContentEditable || event.target.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select'))) return
       const key = event.key.toLowerCase()
       if (key !== 'z' && key !== 'y') return
-      if (operation.current || helpDialog.current?.open || settingsDialog.current?.open || point ||
+      if (operation.current || helpDialog.current?.open || pageSelectionDialog.current?.open || settingsDialog.current?.open || point ||
           signatureDialog.current?.open || certificateDialog.current?.open || verificationDialog.current?.open) return
       const redo = key === 'y' || event.shiftKey
       if (redo ? !future.length : !past.length) return
@@ -375,6 +379,23 @@ export function App() {
   function clearMarks() {
     setMarked(new Set())
     rangeAnchor.current = null
+  }
+
+  function invertSelection() {
+    setMarked((current) => new Set(pages.filter((item) => !current.has(item.id)).map((item) => item.id)))
+    rangeAnchor.current = null
+  }
+
+  function selectPagesByNumber(event) {
+    event.preventDefault()
+    const { marked: next, error } = parsePageSelection(pageSelection, pages)
+    if (error) {
+      setPageSelectionError(error)
+      return
+    }
+    setMarked(next)
+    rangeAnchor.current = null
+    pageSelectionDialog.current.close()
   }
 
   async function importFiles(files, mode) {
@@ -531,14 +552,19 @@ export function App() {
     announce(`Page ${pageIndex + 1} deleted.`)
   }
 
-  async function exportDocument() {
+  async function exportDocument(selectedOnly = false) {
     if (operation.current || !pages.length) return
+    const exportPages = selectedOnly ? pages.filter((item) => marked.has(item.id)) : pages
+    if (!exportPages.length) return
     beginOperation()
     announce('Preparing your PDF…')
     try {
-      const bytes = await exportPdf(pages, sources)
-      savePdf(bytes, pages[0].source.file.name.replace(/\.pdf$/i, '') + '-edited.pdf')
-      announce('PDF export started.')
+      const includedSources = new Set(exportPages.map((item) => item.source))
+      const exportSources = selectedOnly ? sources.filter((source) => includedSources.has(source)) : sources
+      const bytes = await exportPdf(exportPages, exportSources)
+      const filename = pages[0].source.file.name.replace(/\.pdf$/i, '')
+      savePdf(bytes, filename + (selectedOnly ? '-selected.pdf' : '-edited.pdf'))
+      announce(selectedOnly ? 'Selected pages download started.' : 'PDF export started.')
     } catch (error) {
       console.error(error)
       announce(error instanceof MissingTextGlyphError ? error.message : 'The PDF could not be saved.', true)
@@ -712,14 +738,14 @@ export function App() {
         if (point?.kind === 'text' && !event.target.closest?.('.inline-text-editor, .text-format-toolbar')) finishText()
       }}
       onDragOver={(event) => {
-        if (!event.dataTransfer.types.includes('Files') || signatureDialog.current?.open || certificateDialog.current?.open || verificationDialog.current?.open) return
+        if (!event.dataTransfer.types.includes('Files') || pageSelectionDialog.current?.open || signatureDialog.current?.open || certificateDialog.current?.open || verificationDialog.current?.open) return
         event.preventDefault()
         event.dataTransfer.dropEffect = busy ? 'none' : 'copy'
         setFileOver(!busy)
       }}
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFileOver(false) }}
       onDrop={(event) => {
-        if (!event.dataTransfer.types.includes('Files') || signatureDialog.current?.open || certificateDialog.current?.open || verificationDialog.current?.open) return
+        if (!event.dataTransfer.types.includes('Files') || pageSelectionDialog.current?.open || signatureDialog.current?.open || certificateDialog.current?.open || verificationDialog.current?.open) return
         event.preventDefault()
         setFileOver(false)
         importFiles([...event.dataTransfer.files], page ? 'merge' : 'open')
@@ -751,7 +777,16 @@ export function App() {
           </div>
           <span className="privacy"><Icon name="lock" size={14} /> <span>Local only</span></span>
           <button className="title-tool" type="button" aria-label="Help" title="Help" onClick={() => helpDialog.current.showModal()}><Icon name="help" /></button>
-          <button className="button export" type="button" disabled={disabled || !!point} aria-label="Export PDF" title="Export PDF" onClick={exportDocument}><Icon name="export" /> <span>Export</span></button>
+          <div className="export-actions">
+            <button className="button export export-main" type="button" disabled={disabled || !!point}
+              aria-label="Export PDF" title="Export PDF" onClick={() => exportDocument()}><Icon name="export" /> <span>Export</span></button>
+            <button className="button export export-trigger" type="button" disabled={disabled || !!point}
+              aria-label="Export options" title="Export options" popoverTarget="export-options"><Icon name="down" size={14} /></button>
+            <div ref={exportOptions} id="export-options" popover="auto" className="export-options">
+              <button className="command" type="button" disabled={disabled || !!point || !marked.size}
+                onClick={() => { exportOptions.current.hidePopover(); exportDocument(true) }}>Download selected pages only</button>
+            </div>
+          </div>
         </div>
       </header>
 
@@ -765,6 +800,11 @@ export function App() {
           <span className="separator" aria-hidden="true" />
           {tool === 'Organize' && (
             <>
+              <Command icon="page" disabled={disabled} onClick={() => {
+                setPageSelection('')
+                setPageSelectionError('')
+                pageSelectionDialog.current.showModal()
+              }}>Select pages</Command>
               <Command icon="layers" disabled={busy} onClick={() => chooser(page ? 'merge' : 'open')}>Merge PDFs</Command>
               <Command icon="plus" disabled={disabled} onClick={() => chooser('insert')}>Insert PDF</Command>
               <span className="separator" aria-hidden="true" />
@@ -783,6 +823,7 @@ export function App() {
               <span className="separator" aria-hidden="true" />
               <Command icon="layers" disabled={busy || !canGroup} onClick={groupPages}>Group</Command>
               <Command icon="layers" disabled={busy || !activeBlock?.label} onClick={ungroup}>Ungroup</Command>
+              <Command icon="invertSelection" disabled={disabled} onClick={invertSelection}>Inverse selection</Command>
               {marked.size > 0 && <Command icon="close" disabled={busy} onClick={clearMarks}>Clear selection</Command>}
             </>
           )}
@@ -876,6 +917,23 @@ export function App() {
         </div>
       </footer>
 
+      <dialog ref={pageSelectionDialog} aria-labelledby="page-selection-heading">
+        <div className="dialog-heading"><h2 id="page-selection-heading">Select pages</h2></div>
+        <form onSubmit={selectPagesByNumber}>
+          <label htmlFor="page-selection">Page numbers and ranges</label>
+          <input id="page-selection" value={pageSelection} autoFocus spellCheck={false} autoComplete="off"
+            placeholder="2, 8, 20–25" aria-invalid={Boolean(pageSelectionError)}
+            aria-describedby={pageSelectionError ? 'page-selection-hint page-selection-error' : 'page-selection-hint'}
+            onChange={(event) => { setPageSelection(event.target.value); setPageSelectionError('') }} />
+          <p className="dialog-hint" id="page-selection-hint">Use the page numbers shown in the workspace (1–{pages.length}).</p>
+          {pageSelectionError && <p role="alert" className="dialog-hint error" id="page-selection-error">{pageSelectionError}</p>}
+          <div className="dialog-actions">
+            <button className="button neutral" type="button" onClick={() => pageSelectionDialog.current.close()}>Cancel</button>
+            <button className="button primary" type="submit">Apply selection</button>
+          </div>
+        </form>
+      </dialog>
+
       <dialog ref={settingsDialog} aria-labelledby="view-settings-heading">
         <div className="dialog-heading"><h2 id="view-settings-heading">View settings</h2>
           <button className="small-icon" type="button" aria-label="Close view settings"
@@ -925,7 +983,8 @@ export function App() {
           onClick={() => helpDialog.current.close()}><Icon name="close" /></button></div>
         <ul>
           <li><strong>Merge PDFs</strong> appends files. <strong>Insert PDF</strong> places all its pages after the current page.</li>
-          <li>Click a page and then Shift-click another to select the range in either view. Ctrl-click or Command-click toggles one page. Choose <strong>Group</strong> to move the selection as a block.</li>
+          <li>Click a page and then Shift-click another to select the range in either view. Ctrl-click or Command-click toggles one page. Choose <strong>Inverse selection</strong> to swap selected and unselected pages, or <strong>Group</strong> to move the selection as a block.</li>
+          <li>Choose <strong>Organize → Select pages</strong> and enter workspace page numbers and ranges, such as <strong>2, 8, 20–25</strong>, to replace the current selection.</li>
           <li>Drag individual thumbnails within or between groups. Drag a group by its header to move it as a block.</li>
           <li>Choose <strong>Annotate → Add text</strong> and click a page to type and format text on the page.</li>
           <li>Select a placed signature to drag or resize it. Arrow keys nudge it and Shift preserves proportions during resize. Use the arrow beside <strong>Add signature</strong> to manage saved signatures.</li>
@@ -936,6 +995,7 @@ export function App() {
           <li>Use <strong>Page turns</strong> in the bottom bar to flip pages while scrolling. Reload recovery saves a local copy of the workspace for this tab.</li>
           <li>Undo or redo up to 100 recent edits from the title bar. Opening a new PDF starts a new editing history.</li>
           <li>Choose <strong>Export</strong> to create and save the edited PDF on this device. If you delete a bookmarked page, its bookmark title is kept without the page link.</li>
+          <li>To export a subset in workspace order, select the pages, open the arrow beside <strong>Export</strong>, and choose <strong>Download selected pages only</strong>.</li>
         </ul>
         <p>Use unencrypted PDFs. Combining pages can affect interactive forms, and editing can invalidate signatures.</p>
         <p className="help-links"><a href="https://github.com/kemlewis/pdf-desk">Source on GitHub</a><a href="./LICENSE.txt">MIT License</a></p>
